@@ -55,13 +55,13 @@ HID 中断端点最小可到 `bInterval = 1`，即 **125 µs 一帧（8 kHz 回�
 | HSE | 8 MHz | 外部晶振 |
 | SYSCLK / HCLK | 144 MHz | PLL = HSE × 18 |
 | PCLK1（APB1） | 72 MHz | HCLK / 2 —— USART2（调试串口）、TIM2（×2 = 144 MHz 定时器时钟） |
-| PCLK2（APB2） | 72 MHz | HCLK / 2 —— 刻意降频，使 **ADC = 72 / 8 = 9 MHz**，严格落在数据手册 14 MHz 上限之内 |
+| PCLK2（APB2） | 72 MHz | HCLK / 2 —— 刻意降频，使 **ADC = 72 / 6 = 12 MHz**，严格落在数据手册 14 MHz 上限之内 |
 | USBHS | 480 MHz | USBHS PLL 参考时钟 = HSE/2 = 4 MHz |
-| ADC1 | 9 MHz | `RCC_ADCCLKConfig(RCC_PCLK2_Div8)`；71.5 + 12.5 = 84 个 ADC 周期 ≈ **9.3 µs/通道**，四通道约 37 µs/帧 |
+| ADC1 / ADC2 | 12 MHz | `RCC_ADCCLKConfig(RCC_PCLK2_Div6)`；13.5 + 12.5 = 26 周期，双 ADC 规则同步 2-Rank 共 **4.33 µs** |
 
 > 为什么 PCLK2 不跑 144 MHz：ADC 时钟只能由 PCLK2 做 /2…/8 分频（`CFGR0.ADCPRE` 仅 2 位，
 > 没有 /16），PCLK2 = 144 MHz 时最低只能到 18 MHz，超出手册 fADC ≤ 14 MHz 上限 28%。
-> 降到 72 MHz 后 ADC = 9 MHz 完全合规；本项目 APB2 上只挂了 GPIO/ADC（USART1 未使用），
+> 降到 72 MHz 后 ADC = 12 MHz 完全合规；本项目 APB2 上只挂了 GPIO/ADC（USART1 未使用），
 > 降频没有任何功能代价。
 
 ### 2.3 USB、调试与模式选择引脚
@@ -76,7 +76,7 @@ HID 中断端点最小可到 `bInterval = 1`，即 **125 µs 一帧（8 kHz 回�
 | 模式选择 | PB12 | 上电瞬间采样一次：**低电平 = CDC 配置模式**，高电平 = DS4 HID 模式。与 Share 键共用同一引脚 |
 | 调试串口 TX | PA2 | `USART2_TX`，115200 8N1，printf 重定向（`Debug/debug.h` 中 `DEBUG = DEBUG_UART2`）。v0.2.0 主板未引出该引脚，需要看日志时自行飞线 |
 
-### 2.4 摇杆（ADC1）
+### 2.4 摇杆（双 ADC1+ADC2 规则同步 + DMA1）
 
 | 轴 | 引脚 | ADC 通道 | 方向处理 |
 |---|---|---|---|
@@ -85,8 +85,9 @@ HID 中断端点最小可到 `bInterval = 1`，即 **125 µs 一帧（8 kHz 回�
 | 右摇杆 X（RX） | **PA6** | `ADC_Channel_6` | **固件取反**（`v = 4095 - v`） |
 | 右摇杆 Y（RY） | **PA5** | `ADC_Channel_5` | 直通 |
 
-PA5/PA6、PC4/PC5 配置为 `GPIO_Mode_AIN`。四路转换串行轮询，带**有界超时保护**
-（约 400 µs 上限，超时返回该通道上一次有效值），ADC 异常不会把主循环拖死。
+PA5/PA6、PC4/PC5 配置为 `GPIO_Mode_AIN`。每帧入口软件触发一次双 ADC 规则同步扫描（DMA1 Normal
+单次无中断搬运，4.33 µs 与按键扫描并行掩盖），带**50 µs 有界超时保护**（超时回退上一次有效样本），
+ADC 异常不会把主循环拖死或输出全 0 极值。
 
 > 注意：两个摇杆的 X/Y 网络名在原理图上是交叉的（左摇杆 X 接 `JS2.Y_OUT`），
 > 上表是实测确认后的**逻辑轴**映射，不要按网表引脚名直译。

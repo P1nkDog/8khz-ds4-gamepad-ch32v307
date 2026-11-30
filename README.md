@@ -54,9 +54,9 @@ Web configurator: [P1nkDog/ds4-gamepad-configurator](https://github.com/P1nkDog/
 | HSE | 8 MHz | External crystal |
 | SYSCLK / HCLK | 144 MHz | PLL = HSE × 18 |
 | PCLK1 (APB1) | 72 MHz | HCLK / 2 — USART2 (debug), TIM2 (×2 = 144 MHz timer clock) |
-| PCLK2 (APB2) | 72 MHz | HCLK / 2 — deliberately divided so **ADC = 72 / 8 = 9 MHz**, inside the 14 MHz datasheet limit |
+| PCLK2 (APB2) | 72 MHz | HCLK / 2 — deliberately divided so **ADC = 72 / 6 = 12 MHz**, inside the 14 MHz datasheet limit |
 | USBHS | 480 MHz | USBHS PLL from HSE/2 = 4 MHz reference |
-| ADC1 | 9 MHz | `RCC_ADCCLKConfig(RCC_PCLK2_Div8)`; 71.5 + 12.5 = 84 cycles ≈ **9.3 µs per conversion**, 4 channels ≈ 37 µs per frame |
+| ADC1 / ADC2 | 12 MHz | `RCC_ADCCLKConfig(RCC_PCLK2_Div6)`; 13.5 + 12.5 = 26 cycles, dual-ADC simultaneous 2-Rank = **4.33 µs** |
 
 ### 2.3 USB, debug and mode-select pins
 
@@ -70,7 +70,7 @@ Web configurator: [P1nkDog/ds4-gamepad-configurator](https://github.com/P1nkDog/
 | Mode select | PB12 | Sampled once at boot: **low = CDC config mode**, high = DS4 HID mode. Same pin as the Share button |
 | Debug UART TX | PA2 | `USART2_TX`, 115200 8N1, printf retarget (`Debug/debug.h`, `DEBUG = DEBUG_UART2`). Not broken out on the v0.2.0 board — wire it manually if you need logs |
 
-### 2.4 Analog sticks (ADC1)
+### 2.4 Analog sticks (Dual ADC1+ADC2 simultaneous + DMA1)
 
 | Axis | Pin | ADC channel | Polarity |
 |---|---|---|---|
@@ -79,9 +79,10 @@ Web configurator: [P1nkDog/ds4-gamepad-configurator](https://github.com/P1nkDog/
 | Right X (RX) | **PA6** | `ADC_Channel_6` | **Inverted in firmware** (`v = 4095 - v`) |
 | Right Y (RY) | **PA5** | `ADC_Channel_5` | Direct |
 
-PA5/PA6 and PC4/PC5 are configured as `GPIO_Mode_AIN`. The four conversions are polled
-sequentially with a bounded timeout (~400 µs guard) that falls back to the last valid sample,
-so a dead ADC can never hang the main loop.
+PA5/PA6 and PC4/PC5 are configured as `GPIO_Mode_AIN`. Each frame triggers a single dual-ADC
+regular-simultaneous scan via DMA1 Normal (no IRQ, 4.33 µs overlapped with button scanning),
+with a bounded 50 µs timeout that falls back to the last valid sample so a dead ADC can never
+hang the main loop or emit zeroed extremes.
 
 ### 2.5 Buttons
 
