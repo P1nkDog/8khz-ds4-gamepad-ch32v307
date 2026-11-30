@@ -25,9 +25,10 @@ Web configurator: [P1nkDog/ds4-gamepad-configurator](https://github.com/P1nkDog/
 | Polling rate | 250 / 500 / 1000 / 2000 / 4000 / 8000 Hz, selected in the configurator (default **1000 Hz**). Implemented as HID `bInterval = 6 … 1`, so 8 kHz = 125 µs per report |
 | Native DS4 identity | Report descriptor + 64-byte input report follow the DualShock 4 spec; the host sees a plain `054C:09CC` DualShock 4 with no driver, no remapper |
 | USB mode at boot | Plain plug → **DS4 HID mode**; hold **Share (PB12)** while plugging in → **CDC configuration mode** (virtual serial port for the browser tool) |
-| Sticks | 12-bit ADC, per-axis `min / center / max` calibration, deadzone 0–50 %, full-scale mapping outside the deadzone, saved in Flash |
-| Config storage | Two 4 KB Flash sectors (`0x0803E000` / `0x0803F000`), magic `0xCF07` + CRC16-CCITT, staged write (B first, then commit A) so a power loss mid-save always leaves one valid copy |
-| MSP v1 protocol | 15 commands: version query, config get/set/save/reset/status, live stick values, 5-step stick calibration, device reboot |
+| Sticks | 12-bit ADC, per-axis `min / center / max` calibration, independent left/right 12-bit count deadzone (0–2047), per-axis software invert, full-scale mapping outside the deadzone |
+| Buttons & macros | Per-key independent millisecond debounce (0–50 ms, default 4 ms, poll-rate independent), 26-input 32-bit mask dynamic remapping (1-to-many / many-to-1), 8-slot × 16-step macro engine |
+| Multi-profile & shortcut | Dual-layer A/B Flash sectors (global hardware layer + 4 independent profiles, 10 × 4 KB = 40 KB at `0x08036000`–`0x0803FFFF`), plus `Share + △/□/○/×` 3 s hold blind switching |
+| MSP v1 protocol | 18 commands: version query, config get/set/save/reset/status, live stick values, 5-step stick calibration, live input snapshot (`0x1B`), profile overview/switch (`0x1C`/`0x1D`), device reboot |
 | Deterministic send path | Report transmission is host-token driven (endpoint-completion callback), no software pacing loop, no frame tearing |
 | Diagnostics | Optional block-time profiler (`Driver/stat`) printing over the debug UART; drop-frame counter readable via MSP/log |
 
@@ -43,7 +44,7 @@ Web configurator: [P1nkDog/ds4-gamepad-configurator](https://github.com/P1nkDog/
 | USB | USB 2.0 High-Speed (480 Mbps) device, on-chip HS PHY, `bcdUSB = 0x0200` |
 | Sticks | Two analog sticks, sampled through ADC1 (polled, no DMA) |
 | Buttons | Tactile switches on the main board + FPC key panel; one BOOT0 slide switch |
-| Storage | Internal Flash, 2 × 4 KB sectors reserved for configuration |
+| Storage | Internal Flash, 5 independent A/B sector pairs (10 × 4 KB = 40 KB, `0x08036000`–`0x0803FFFF`) for global layer + 4 profiles |
 | LED | **None. The v0.2.0 board has no user LED** — `board_led_write()` is intentionally a no-op |
 
 ### 2.2 Clock tree
@@ -108,21 +109,23 @@ with the internal pull-down** (no external pull resistor on those two nets).
 | Options / Start | SW4 | PB14 | Input pull-up | Low |
 | Touchpad click | SW3 | PB13 | Input pull-up | Low |
 
-> L1/R1 are digital buttons, not analog triggers. The DS4 report carries `L2/R2 = 0xFF` when
+> L2/R2 are digital buttons, not analog triggers. The DS4 report carries `L2/R2 = 0xFF` when
 > pressed and `0x00` when released — there is no analog trigger travel on this hardware.
 
-Buttons are debounced in firmware with a **4-frame consistency filter** (zero blocking,
-0.5 ms window at 8 kHz, 4 ms at 1 kHz, 16 ms at 250 Hz).
+Buttons are debounced in firmware with a **26-key independent millisecond time-window filter**
+(zero blocking, default 4 ms, configurable 0–50 ms where 0 disables debounce; constant window
+independent of polling rate).
 
-### 2.6 Extra buttons (scanned, **not** mapped to the DS4 report)
+### 2.6 Extra buttons (disabled by default, remappable & macro-capable)
 
 | Bit | Pin | GPIO mode | Active level | Status |
 |---|---|---|---|---|
-| BTN1 … BTN7 | PD1 … PD7 | Input pull-up | Low | Scanned into the button bitmap, **not** reported |
+| BTN1 … BTN7 | PD1 … PD7 | Input pull-up | Low | Disabled by default (`mask = 0`); remappable / macro-capable |
 | BTN8 | PB3 | Input pull-up | Low | Same; PB3 was JTDO, released by disabling JTAG |
 
-`INPUT_MASK_BTN1..8` are produced by `input_read_buttons()` but `gamepad.c` does not consume
-them, so they never reach the HID report. Mapping is reserved for a later hardware revision.
+`input_read_buttons()` scans `INPUT_MASK_BTN1..8`. In the factory default map (`buttonMapDefault`)
+these 8 inputs are `0` (disabled), and can be enabled via the web configurator's 26-button dynamic
+remapping (Group 4) or macro triggers (Groups 5–12).
 
 ### 2.7 Pins explicitly **not** used
 
@@ -231,16 +234,23 @@ reply   : '$' 'M' '>' <size:1> <cmd:1> <payload:size> <crc:1>
 | `0x18` | MSP_CALIB_TRACK | — → `[status]` |
 | `0x19` | MSP_CALIB_END | — → `[status][4][min,center,max ×4]` |
 | `0x1A` | MSP_CALIB_CANCEL | — → `[status]` |
+| `0x1B` | MSP_INPUT_SNAPSHOT | — → 16 B: `[buttons:u32][lx,ly,rx,ry:u16×4][micros:u32]` (macro recording snapshot) |
+| `0x1C` | MSP_PROFILE_GET | — → 131 B: `[active:1B][count:1B=4][shortcut:1B][name0..3:32B×4]` |
+| `0x1D` | MSP_PROFILE_SWITCH | `[profile_idx:0..3]` → `[active:1B][status:1B]` (hot-switch profile & persist global layer) |
 
 Status codes: `0` OK · `1` generic error · `2` invalid id · `3` invalid data · `4` flash error.
 
 ### 4.3 Configuration groups
 
-| ID | Group | Size | Fields | Validation |
-|---|---|---|---|---|
-| 1 | `joystick_calib` | 24 B | 4 × (`min`, `center`, `max`) u16 | `min < center < max ≤ 4095` for every axis |
-| 2 | `gamepad_settings` | 2 B | `deadzone` (%) | `0 … 50` |
-| 3 | `polling_rate` | 1 B | `level` | `0 … 5` (250 / 500 / 1k / 2k / 4k / 8k Hz) |
+| ID | Group | Layer | Size | Fields | Validation |
+|---|---|---|---|---|---|
+| 1 | `joystick_calib` | Global | 24 B | 4 × (`min`, `center`, `max`) u16 | `min < center < max ≤ 4095` for every axis |
+| 2 | `gamepad_settings` | Profile | 6 B | `deadzone_left/right` (u16×2), `invert_mask` (u8), `debounce_ms` (u8) | deadzone `0…2047`, `invert_mask` bits 0–3 only, debounce `0…50 ms` |
+| 3 | `polling_rate` | Global | 1 B | `level` | `0 … 5` (250 / 500 / 1k / 2k / 4k / 8k Hz) |
+| 4 | `button_map` | Profile | 104 B | `mask[26]` (u32×26) | Only `DS4_LOGICAL_MASK_ALL` (bits 1–18) allowed |
+| 5–12 | `macro_slot` (×8) | Profile | 236 B | trigger mask + hold ms + mode/flags + up to 16 steps | steps `0…16`, `hold_ms ≤ 10000`, unused steps all 0 |
+| 13 | `system_global` | Global | 4 B | `active_profile` (0..3), `shortcut_switch_enable` (0/1), `reserved[2]` | `active_profile` must match current slot (use `0x1D` to switch), reserved bytes 0 |
+| 14 | `profile_meta` | Profile | 32 B | `name[32]` (UTF-8 profile name) | `name[0] != '\0'` and `name[31] == '\0'` |
 
 Illegal values are rejected **before** they reach RAM (`MSP_STATUS_INVALID_DATA`), and a save is
 refused outright if any group is currently invalid, so corrupted parameters can never be written
@@ -287,15 +297,19 @@ Notes for real-world 8 kHz:
 
 | Region | Address | Size | Contents |
 |---|---|---|---|
-| Firmware | `0x08000000` – `0x0803DFFF` | ≤ 248 KB | Code + rodata; a linker `ASSERT` fails the build if the image ever reaches the config sector |
-| Config A (primary) | `0x0803E000` | 4 KB | `ConfigHeader{magic 0xCF07, version 1, count}` + TLV records + footer + CRC16 |
-| Config B (staging) | `0x0803F000` | 4 KB | Same layout, written first on every save |
+| Firmware | `0x08000000` – `0x08035FFF` | ≤ 216 KB | Code + rodata; a linker `ASSERT` in `Link.ld` fails the build if the image ever reaches the config area |
+| Global layer A / B | `0x08036000` / `0x08037000` | 2 × 4 KB | Group 1 (`joystick_calib`), Group 3 (`polling_rate`), Group 13 (`system_global`) |
+| Profile 1 (0) A / B | `0x08038000` / `0x08039000` | 2 × 4 KB | Group 14 (`profile_meta`), Group 2 (`gamepad_settings`), Group 4 (`button_map`), Groups 5–12 (8 macros) |
+| Profile 2 (1) A / B | `0x0803A000` / `0x0803B000` | 2 × 4 KB | Same layout |
+| Profile 3 (2) A / B | `0x0803C000` / `0x0803D000` | 2 × 4 KB | Same layout |
+| Profile 4 (3) A / B | `0x0803E000` / `0x0803F000` | 2 × 4 KB | Same layout |
 
-Save sequence: build the image in RAM → **byte-compare with sector A and skip the whole erase if
-nothing changed** (Flash endurance protection) → erase B, program B, verify B → erase A, program A,
-verify A. At every instant one of the two sectors holds a complete, CRC-valid image; boot prefers
-A and falls back to B. Records whose length or content fails validation are skipped, leaving the
-factory default for that group.
+Save sequence: build the per-layer TLV image in RAM (groups matching factory defaults byte-for-byte
+are skipped) → **byte-compare with sector A and skip the whole erase if nothing changed** (Flash
+endurance protection) → erase B, program B, verify B → erase A, program A, verify A. At every
+instant one of the two sectors holds a complete, CRC-valid image; boot prefers A and falls back
+to B. Records whose length or content fails validation are skipped, leaving the factory default
+for that group.
 
 ---
 
@@ -364,6 +378,6 @@ This firmware stands on the shoulders of these open projects:
 + **[betaflight](https://github.com/betaflight/betaflight)** — inspiration for the parameter-group
   (TLV + validation callback) configuration design.
 
-Released under the **MIT License** — see [LICENSE](LICENSE).
+Released under the **GPL-3.0 License** — see [LICENSE](LICENSE).
 `Peripheral/`, `Core/`, `Startup/` and `Debug/` are derived from WCH's EVT packages and keep their
 original copyright headers.
