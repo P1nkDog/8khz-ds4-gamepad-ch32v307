@@ -261,6 +261,17 @@ static void msp_handle_config_set(const uint8_t *payload, uint8_t len) {
         return;
     }
 
+    // Group 13 的 active_profile 只能通过 0x1D (PROFILE_SWITCH) 切换：
+    // 若 CONFIG_SET 传入的激活槽位与当前不一致则直接拒收，避免 RAM 与全局配置分裂。
+    if (config_id == CONFIG_GROUP_SYSTEM_GLOBAL) {
+        SystemGlobalConfig sys_cfg;
+        memcpy(&sys_cfg, data, sizeof(sys_cfg));
+        if (sys_cfg.active_profile != config_get_active_profile()) {
+            msp_send_error(MSP_CMD_CONFIG_SET, MSP_STATUS_INVALID_DATA);
+            return;
+        }
+    }
+
     // 写入 RAM 并标记脏
     void *ram = config_get_mutable(config_id);
     memcpy(ram, data, data_len);

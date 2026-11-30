@@ -473,6 +473,11 @@ bool config_reset(uint16_t id){
     ConfigDesc *d = find_desc(id);
     if(!d) return false;
     memcpy(d->ram, d->default_data, d->size);
+    // Group 13 重置默认时不改变当前激活槽位（槽位切换统一由 config_switch_profile 负责），
+    // 防止 g_systemGlobal.active_profile 回到 0 而 s_active_profile 与配置层 RAM 仍停留在原槽位。
+    if (id == CONFIG_GROUP_SYSTEM_GLOBAL) {
+        g_systemGlobal.active_profile = s_active_profile;
+    }
     registry.dirty[find_index(id)] = true;
     return true;
 }
@@ -488,6 +493,7 @@ void config_reset_all(void){
                registry.descs[i].size);
         registry.dirty[i] = true;
     }
+    g_systemGlobal.active_profile = s_active_profile;
 }
 
 //获得配置组的只读指针
