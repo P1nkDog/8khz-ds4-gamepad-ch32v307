@@ -78,6 +78,8 @@ _Static_assert(sizeof(SystemGlobalConfig) == 4U,
                "SystemGlobalConfig 布局漂移（应为 4 字节：active_profile + shortcut + reserved[2]）");
 _Static_assert(sizeof(ProfileMetaConfig) == CONFIG_PROFILE_NAME_MAX,
                "ProfileMetaConfig 布局漂移（应为 32 字节：name[32]）");
+_Static_assert(sizeof(ProfileAdvancedConfig) == 4U,
+               "ProfileAdvancedConfig 布局漂移（应为 4 字节：jit_enable + reserved[3]）");
 
 //结构体布局固化：2 + 2 + 1 + 1 = 6 字节，且不允许编译器插入隐式填充。
 //  该结构体会被整体 memcpy 进 Flash 并与扇区逐字节比对，长度/填充一旦漂移，
@@ -109,8 +111,9 @@ GamepadSettings g_gamepadSettings;
 PollingRateConfig g_pollingrate;
 ButtonMapConfig g_buttonMap;
 MacroSlotConfig g_macroSlots[MACRO_SLOT_COUNT];
-SystemGlobalConfig g_systemGlobal;   // 全局层：激活配置号 + 盲切总开关
-ProfileMetaConfig  g_profileMeta;    // 当前激活配置的自定义名称
+SystemGlobalConfig    g_systemGlobal;    // 全局层：激活配置号 + 盲切总开关
+ProfileMetaConfig     g_profileMeta;     // 当前激活配置的自定义名称
+ProfileAdvancedConfig g_profileAdvanced; // 当前激活配置的高级运行时策略（JIT 开关）
 
 //--------------------------------------------------------------------+
 // 当前激活配置号（RAM 镜像）
@@ -212,6 +215,12 @@ static const SystemGlobalConfig systemGlobalDefault = {
     .reserved               = { 0U, 0U },
 };
 
+//Group 15 出厂默认：JIT 晚装填关闭（兼容模式立即装填），保留字节全 0
+static const ProfileAdvancedConfig profileAdvancedDefault = {
+    .jit_enable = 0U,
+    .reserved   = { 0U, 0U, 0U },
+};
+
 //各槽位的默认配置名（UTF-8，与 "配置 N" 一致）
 static const char *const profile_default_names[CONFIG_PROFILE_COUNT] = {
     "配置 1",
@@ -258,14 +267,12 @@ static const uint32_t polling_interval_us[] = {
 };
 
 uint32_t config_get_poll_interval_us(void) {
-    const PollingRateConfig *cfg =
-        (const PollingRateConfig *)config_get(CONFIG_ID_POLLING_RATE);
-    if (cfg == NULL) return polling_interval_us[POLL_RATE_1000];
-
+    // 热路径与 USBHS ISR 高频调用：g_pollingrate 为静态全局工作集，直接 O(1) 读取
+    const uint8_t level = g_pollingrate.level;
     const uint32_t cnt = sizeof(polling_interval_us) / sizeof(polling_interval_us[0]);
-    if ((uint32_t)cfg->level >= cnt) return polling_interval_us[POLL_RATE_1000];
+    if ((uint32_t)level >= cnt) return polling_interval_us[POLL_RATE_1000];
 
-    return polling_interval_us[cfg->level];
+    return polling_interval_us[level];
 }
 
 //--------------------------------------------------------------------+
@@ -399,6 +406,19 @@ static bool validate_profile_meta(const void *data){
 
     return (m.name[0] != '\0') &&
            (m.name[CONFIG_PROFILE_NAME_MAX - 1U] == '\0');
+}
+
+//高级运行时策略（Group 15）：jit_enable 只允许 0/1，保留字节必须全 0
+static bool validate_profile_advanced(const void *data){
+    if (data == NULL) return false;
+
+    ProfileAdvancedConfig a;
+    memcpy(&a, data, sizeof(a));
+
+    return (a.jit_enable <= 1U) &&
+           (a.reserved[0] == 0U) &&
+           (a.reserved[1] == 0U) &&
+           (a.reserved[2] == 0U);
 }
 
 //--------------------------------------------------------------------+
@@ -922,6 +942,10 @@ void config_init(void){
                     sizeof(ButtonMapConfig), &g_buttonMap,
                     &buttonMapDefault, "button_map",
                     validate_button_map);
+    config_register(CONFIG_GROUP_PROFILE_ADVANCED, CONFIG_PROFILE_ADVANCED_VERSION,
+                    CONFIG_LAYER_PROFILE, sizeof(ProfileAdvancedConfig),
+                    &g_profileAdvanced, &profileAdvancedDefault, "profile_advanced",
+                    validate_profile_advanced);
 
     //--- 独立配置层（尾段：8 组宏，id = 5 ~ 12）
     //  8 个槽位共用一个只读默认模板 macroSlotDefault（未绑定 / 0 步），
@@ -985,6 +1009,11 @@ uint8_t config_get_active_profile(void){
 //盲切总开关
 bool config_is_shortcut_switch_enabled(void){
     return (g_systemGlobal.shortcut_switch_enable != 0U);
+}
+
+//当前激活配置的 USB JIT 晚装填开关（热路径与 USBHS ISR O(1) 直读）
+bool config_is_jit_enabled(void){
+    return (g_profileAdvanced.jit_enable != 0U);
 }
 
 //切换到指定配置

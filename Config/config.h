@@ -29,12 +29,14 @@ enum{
 };
 
 //多配置相关的配置组编号（与旧编号共用同一编号空间，故单列宏而不入枚举）
-#define CONFIG_GROUP_SYSTEM_GLOBAL   13U   // 全局层：激活配置号 + 盲切总开关
-#define CONFIG_GROUP_PROFILE_META    14U   // 独立配置层：配置自定义名称
+#define CONFIG_GROUP_SYSTEM_GLOBAL    13U   // 全局层：激活配置号 + 盲切总开关
+#define CONFIG_GROUP_PROFILE_META     14U   // 独立配置层：配置自定义名称
+#define CONFIG_GROUP_PROFILE_ADVANCED 15U   // 独立配置层：高级运行时策略（JIT 晚装填开关等）
 
 //新增组的存储版本号（结构不兼容变化时递增）
-#define CONFIG_SYSTEM_GLOBAL_VERSION 1
-#define CONFIG_PROFILE_META_VERSION  1
+#define CONFIG_SYSTEM_GLOBAL_VERSION    1
+#define CONFIG_PROFILE_META_VERSION     1
+#define CONFIG_PROFILE_ADVANCED_VERSION 1
 
 //配置名长度（UTF-8，含 '\0' 结尾；定长 32 字节整体落盘）
 #define CONFIG_PROFILE_NAME_MAX      32
@@ -225,6 +227,16 @@ typedef struct __attribute__((packed)) {
 } ProfileMetaConfig;                    // 32 字节
 
 //--------------------------------------------------------------------+
+// Group 15：每套配置独立的高级运行时策略（所属层：独立配置层）
+//   每套配置可独立开启/关闭 USB JIT 晚装填（默认关闭 = 兼容模式立即装填），
+//   切配置槽位或盲切后实时生效，无需重启设备。
+//--------------------------------------------------------------------+
+typedef struct __attribute__((packed)) {
+    uint8_t jit_enable;                 // 0 = 兼容模式（立即装填，默认），1 = 极速模式（JIT 晚装填）
+    uint8_t reserved[3];                // 保留字节，必须为 0
+} ProfileAdvancedConfig;                // 4 字节
+
+//--------------------------------------------------------------------+
 // 配置组描述符
 //--------------------------------------------------------------------+
 
@@ -356,6 +368,9 @@ uint8_t config_get_active_profile(void);
 //手柄快捷键盲切总开关（Group 13 的 shortcut_switch_enable）
 bool config_is_shortcut_switch_enabled(void);
 
+//当前激活配置的 USB JIT 晚装填开关（Group 15 的 jit_enable，O(1) 直读）
+bool config_is_jit_enabled(void);
+
 //切换到指定配置（profile_idx = 0 ~ 3）
 //  流程：更新激活号 → 独立配置层整体回落为目标槽位默认值（含 "配置 N"）
 //        → 从目标槽位 A/B 扇区加载有效数据（A 优先）→ 清独立层脏标记
@@ -377,8 +392,9 @@ extern GamepadSettings g_gamepadSettings;
 extern PollingRateConfig g_pollingrate;
 extern ButtonMapConfig g_buttonMap;
 extern MacroSlotConfig g_macroSlots[MACRO_SLOT_COUNT];
-extern SystemGlobalConfig g_systemGlobal;   // 全局层：激活配置号 + 盲切开关
-extern ProfileMetaConfig  g_profileMeta;    // 当前激活配置的自定义名称
+extern SystemGlobalConfig    g_systemGlobal;    // 全局层：激活配置号 + 盲切开关
+extern ProfileMetaConfig     g_profileMeta;     // 当前激活配置的自定义名称
+extern ProfileAdvancedConfig g_profileAdvanced; // 当前激活配置的高级运行时策略（JIT 开关）
 
 //出厂默认映射表：gamepad.c 在配置组不可用时用它回落，保证"配置异常也不会没按键"
 extern const ButtonMapConfig buttonMapDefault;
