@@ -13,8 +13,8 @@
 *     零异步拍频且零 DMA 中断抢占。
 *
 *   Rank 分配（v0.2.0 实测引脚）：
-*     Rank 1：ADC1 = PC4/ADC_Channel_14（LX）  ↔ ADC2 = PA5/ADC_Channel_5 （RX）
-*     Rank 2：ADC1 = PC5/ADC_Channel_15（LY）  ↔ ADC2 = PA6/ADC_Channel_6 （RY）
+*     Rank 1：ADC1 = PC4/ADC_Channel_14（LX）  ↔ ADC2 = PA6/ADC_Channel_6 （RX）
+*     Rank 2：ADC1 = PC5/ADC_Channel_15（LY）  ↔ ADC2 = PA5/ADC_Channel_5 （RY）
 *     Rank 3：ADC1 = PB0/ADC_Channel_8 （L2）  ↔ ADC2 = PB1/ADC_Channel_9 （R2）← 预留
 *********************************************************************************/
 
@@ -64,7 +64,7 @@ static void input_adc_dma_pins_init(void)
 
     RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA | RCC_APB2Periph_GPIOC, ENABLE);
 
-    //PA5/PA6 = 右摇杆 X/Y（ADC_Channel_5 / ADC_Channel_6）
+    //PA6/PA5 = 右摇杆 X/Y（ADC_Channel_6 / ADC_Channel_5）
     gpio_init.GPIO_Pin  = GPIO_Pin_5 | GPIO_Pin_6;
     gpio_init.GPIO_Mode = GPIO_Mode_AIN;
     GPIO_Init(GPIOA, &gpio_init);
@@ -233,10 +233,10 @@ void input_adc_dma_init(void)
     input_adc_dma_apply_config(ADC2, ADC_Mode_RegSimult, ADC_ExternalTrigConv_None,
                                ENABLE, (uint8_t)INPUT_ADC_RANK_COUNT);
 
-    ADC_RegularChannelConfig(ADC1, ADC_Channel_14, 1, INPUT_ADC_SAMPLE_TIME);  // LX
-    ADC_RegularChannelConfig(ADC1, ADC_Channel_15, 2, INPUT_ADC_SAMPLE_TIME);  // LY
-    ADC_RegularChannelConfig(ADC2, ADC_Channel_5,  1, INPUT_ADC_SAMPLE_TIME);  // RX
-    ADC_RegularChannelConfig(ADC2, ADC_Channel_6,  2, INPUT_ADC_SAMPLE_TIME);  // RY
+    ADC_RegularChannelConfig(ADC1, ADC_Channel_14, 1, INPUT_ADC_SAMPLE_TIME);  // LX (PC4)
+    ADC_RegularChannelConfig(ADC1, ADC_Channel_15, 2, INPUT_ADC_SAMPLE_TIME);  // LY (PC5)
+    ADC_RegularChannelConfig(ADC2, ADC_Channel_6,  1, INPUT_ADC_SAMPLE_TIME);  // RX (PA6)
+    ADC_RegularChannelConfig(ADC2, ADC_Channel_5,  2, INPUT_ADC_SAMPLE_TIME);  // RY (PA5)
 #if INPUT_ADC_ENABLE_ANALOG_TRIGGERS
     ADC_RegularChannelConfig(ADC1, ADC_Channel_8,  3, INPUT_ADC_SAMPLE_TIME);  // L2
     ADC_RegularChannelConfig(ADC2, ADC_Channel_9,  3, INPUT_ADC_SAMPLE_TIME);  // R2

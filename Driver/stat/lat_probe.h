@@ -6,7 +6,7 @@
 * Description        : 逻辑分析仪端到端延迟探针（复用 BTN5~BTN8 引脚）
 *
 *   引脚分配（v0.2.0 正式版 PCB 扩展键）：
-*     - BTN5 (PD5) : 异步矩形波激励输出（半周期 10037us，可飞线经限流电阻接 PA5/RX）
+*     - BTN5 (PD5) : 异步矩形波激励输出（半周期 10037us，可飞线经限流电阻接 PA6/RX）
 *     - BTN6 (PD6) : 高电平 = gamepad_process() + ds4_process() 执行窗口
 *                    （上升沿 = 双 ADC 触发时刻；下降沿 = EP1 IN 装填完成）
 *     - BTN7 (PD7) : 在 EP1 IN ACK 时刻锁存并输出"刚被主机取走的报文"中 RX 的高低态

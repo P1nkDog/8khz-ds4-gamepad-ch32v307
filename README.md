@@ -76,8 +76,8 @@ Web configurator: [P1nkDog/ds4-gamepad-configurator](https://github.com/P1nkDog/
 |---|---|---|---|
 | Left X (LX) | PC4 | `ADC_Channel_14` | **Inverted in firmware** (`v = 4095 - v`) |
 | Left Y (LY) | PC5 | `ADC_Channel_15` | Direct |
-| Right X (RX) | **PA5** | `ADC_Channel_5` | **Inverted in firmware** (`v = 4095 - v`) |
-| Right Y (RY) | PA6 | `ADC_Channel_6` | Direct |
+| Right X (RX) | **PA6** | `ADC_Channel_6` | **Inverted in firmware** (`v = 4095 - v`) |
+| Right Y (RY) | **PA5** | `ADC_Channel_5` | Direct |
 
 PA5/PA6 and PC4/PC5 are configured as `GPIO_Mode_AIN`. The four conversions are polled
 sequentially with a bounded timeout (~400 µs guard) that falls back to the last valid sample,
