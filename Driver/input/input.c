@@ -50,7 +50,7 @@ static void adc_function_init(void)
     //   若日后把 PCLK2 改回 144MHz，必须同步修改这段说明。）
     RCC_ADCCLKConfig(RCC_PCLK2_Div8);
 
-    // PA5/PA6 = 右摇杆 X/Y（ADC5/ADC6）
+    // PA6/PA5 = 右摇杆 X/Y（ADC6/ADC5）
     GPIO_InitStructure.GPIO_Pin = GPIO_Pin_5 | GPIO_Pin_6;
     GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AIN;
     GPIO_Init(GPIOA, &GPIO_InitStructure);
@@ -214,8 +214,8 @@ void input_init(void){
 void input_read_joystick(JoystickData *data){
     data -> lx = adc_read_calibrated(ADC_Channel_14);   // PC4 左摇杆X
     data -> ly = adc_read_calibrated(ADC_Channel_15);   // PC5 左摇杆Y
-    data -> rx = adc_read_calibrated(ADC_Channel_5);    // PA5 右摇杆X
-    data -> ry = adc_read_calibrated(ADC_Channel_6);    // PA6 右摇杆Y
+    data -> rx = adc_read_calibrated(ADC_Channel_6);    // PA6 右摇杆X
+    data -> ry = adc_read_calibrated(ADC_Channel_5);    // PA5 右摇杆Y
 }
 
 //读取标准按键

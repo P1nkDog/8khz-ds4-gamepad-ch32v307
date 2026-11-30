@@ -82,8 +82,8 @@ HID 中断端点最小可到 `bInterval = 1`，即 **125 µs 一帧（8 kHz 回�
 |---|---|---|---|
 | 左摇杆 X（LX） | PC4 | `ADC_Channel_14` | **固件取反**（`v = 4095 - v`） |
 | 左摇杆 Y（LY） | PC5 | `ADC_Channel_15` | 直通 |
-| 右摇杆 X（RX） | **PA5** | `ADC_Channel_5` | **固件取反**（`v = 4095 - v`） |
-| 右摇杆 Y（RY） | PA6 | `ADC_Channel_6` | 直通 |
+| 右摇杆 X（RX） | **PA6** | `ADC_Channel_6` | **固件取反**（`v = 4095 - v`） |
+| 右摇杆 Y（RY） | **PA5** | `ADC_Channel_5` | 直通 |
 
 PA5/PA6、PC4/PC5 配置为 `GPIO_Mode_AIN`。四路转换串行轮询，带**有界超时保护**
 （约 400 µs 上限，超时返回该通道上一次有效值），ADC 异常不会把主循环拖死。
