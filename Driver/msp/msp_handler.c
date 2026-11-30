@@ -15,6 +15,8 @@
 #include "joystick.h"
 #include "input.h"
 #include "us_timer.h"
+#include "usb_jit.h"
+#include "ds4_driver.h"
 #include "ch32v30x.h"
 
 //--------------------------------------------------------------------+
@@ -555,30 +557,77 @@ static void msp_handle_profile_switch(const uint8_t *payload, uint8_t len){
     msp_send_reply(MSP_CMD_PROFILE_SWITCH, resp, sizeof(resp));
 }
 
+//--------------------------------------------------------------------+
+// 命令处理：JIT 与 USB 发送诊断查询
+//--------------------------------------------------------------------+
+
+//辅助：写入 u16 / u32 小端
+static inline void msp_put_u16_le(uint8_t *buf, uint8_t *pos, uint16_t val) {
+    buf[(*pos)++] = (uint8_t)(val & 0xFFu);
+    buf[(*pos)++] = (uint8_t)((val >> 8) & 0xFFu);
+}
+
+static inline void msp_put_u32_le(uint8_t *buf, uint8_t *pos, uint32_t val) {
+    buf[(*pos)++] = (uint8_t)(val & 0xFFu);
+    buf[(*pos)++] = (uint8_t)((val >> 8) & 0xFFu);
+    buf[(*pos)++] = (uint8_t)((val >> 16) & 0xFFu);
+    buf[(*pos)++] = (uint8_t)((val >> 24) & 0xFFu);
+}
+
+//处理 MSP_CMD_JIT_DIAG：返回 28 字节小端诊断快照
+static void msp_handle_jit_diag(const uint8_t *payload, uint8_t len) {
+    (void)payload;
+
+    if (len != 0U) {
+        msp_send_error(MSP_CMD_JIT_DIAG, MSP_STATUS_INVALID_DATA);
+        return;
+    }
+
+    UsbJitDiag diag;
+    usb_jit_get_diag(&diag);
+
+    uint8_t resp[28];
+    uint8_t pos = 0;
+
+    resp[pos++] = diag.enabled;
+    resp[pos++] = diag.locked;
+    msp_put_u16_le(resp, &pos, diag.period_us);
+    msp_put_u16_le(resp, &pos, diag.margin_us);
+    msp_put_u16_le(resp, &pos, diag.last_delay_us);
+    msp_put_u32_le(resp, &pos, diag.fire_count);
+    msp_put_u32_le(resp, &pos, diag.miss_count);
+    msp_put_u32_le(resp, &pos, diag.nak_count);
+    msp_put_u32_le(resp, &pos, ds4_get_drop_count());
+    msp_put_u32_le(resp, &pos, ds4_get_stall_count());
+
+    msp_send_reply(MSP_CMD_JIT_DIAG, resp, pos);
+}
+
 
 //--------------------------------------------------------------------+
 // 命令分发
 //--------------------------------------------------------------------+
 static void msp_dispatch(uint8_t cmd, const uint8_t *payload, uint8_t len) {
     switch (cmd) {
-        case MSP_CMD_API_VERSION:   msp_handle_api_version(); break;
-        case MSP_CMD_FC_VARIANT:    msp_handle_fc_variant(); break;
-        case MSP_CMD_FC_VERSION:    msp_handle_fc_version(); break;
-        case MSP_CMD_REBOOT:        msp_handle_reboot(payload, len); break;
-        case MSP_CMD_CONFIG_GET:    msp_handle_config_get(payload, len); break;
-        case MSP_CMD_CONFIG_SET:    msp_handle_config_set(payload, len); break;
-        case MSP_CMD_CONFIG_SAVE:   msp_handle_config_save(); break;
-        case MSP_CMD_CONFIG_RESET:  msp_handle_config_reset(payload, len); break;
-        case MSP_CMD_CONFIG_STATUS: msp_handle_config_status(); break;
-        case MSP_CMD_JOYSTICK_RAW:  msp_handle_joystick_raw(); break;
-        case MSP_CMD_CALIB_START:   msp_handle_calib_start(); break;
-        case MSP_CMD_CALIB_SAMPLE:  msp_handle_calib_sample(); break;
-        case MSP_CMD_CALIB_TRACK:   msp_handle_calib_track(); break;
-        case MSP_CMD_CALIB_END:     msp_handle_calib_end(); break;
-        case MSP_CMD_CALIB_CANCEL:  msp_handle_calib_cancel(); break;
+        case MSP_CMD_API_VERSION:    msp_handle_api_version(); break;
+        case MSP_CMD_FC_VARIANT:     msp_handle_fc_variant(); break;
+        case MSP_CMD_FC_VERSION:     msp_handle_fc_version(); break;
+        case MSP_CMD_REBOOT:         msp_handle_reboot(payload, len); break;
+        case MSP_CMD_CONFIG_GET:     msp_handle_config_get(payload, len); break;
+        case MSP_CMD_CONFIG_SET:     msp_handle_config_set(payload, len); break;
+        case MSP_CMD_CONFIG_SAVE:    msp_handle_config_save(); break;
+        case MSP_CMD_CONFIG_RESET:   msp_handle_config_reset(payload, len); break;
+        case MSP_CMD_CONFIG_STATUS:  msp_handle_config_status(); break;
+        case MSP_CMD_JOYSTICK_RAW:   msp_handle_joystick_raw(); break;
+        case MSP_CMD_CALIB_START:    msp_handle_calib_start(); break;
+        case MSP_CMD_CALIB_SAMPLE:   msp_handle_calib_sample(); break;
+        case MSP_CMD_CALIB_TRACK:    msp_handle_calib_track(); break;
+        case MSP_CMD_CALIB_END:      msp_handle_calib_end(); break;
+        case MSP_CMD_CALIB_CANCEL:   msp_handle_calib_cancel(); break;
         case MSP_CMD_INPUT_SNAPSHOT: msp_handle_input_snapshot(); break;
-        case MSP_CMD_PROFILE_GET:   msp_handle_profile_get(payload, len); break;
+        case MSP_CMD_PROFILE_GET:    msp_handle_profile_get(payload, len); break;
         case MSP_CMD_PROFILE_SWITCH: msp_handle_profile_switch(payload, len); break;
+        case MSP_CMD_JIT_DIAG:       msp_handle_jit_diag(payload, len); break;
         default: msp_send_error(cmd, MSP_STATUS_ERROR); break;
     }
 }

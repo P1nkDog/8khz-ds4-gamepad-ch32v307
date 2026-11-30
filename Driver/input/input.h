@@ -73,10 +73,14 @@ typedef struct{
 
 //初始化输入硬件（GPIO，ADC）
 void input_init(void);
+//触发一次双 ADC 摇杆同步采样（非阻塞，配合 input_read_joystick 实现与按键处理并行）
+void input_trigger_joystick(void);
 //读取摇杆
 void input_read_joystick(JoystickData *data);
-//读取GPIO按键
+//读取GPIO按键（兼容接口，内部调用 micros()）
 void input_read_buttons(uint32_t *buttons);
+//读取GPIO按键（热路径接口：由调用方传入本帧共享 micros()，避免重复关中断）
+void input_read_buttons_at(uint32_t *buttons, uint32_t now_us);
 
 
 #endif //INPUT_H

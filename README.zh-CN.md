@@ -26,10 +26,10 @@ HID 中断端点最小可到 `bInterval = 1`，即 **125 µs 一帧（8 kHz 回�
 | 回报率 | 250 / 500 / 1000 / 2000 / 4000 / 8000 Hz 六档，可在网页里切换（默认 **1000 Hz**）。实现方式是改 HID 描述符的 `bInterval`（`6 - 档位`），8 kHz 即 125 µs 一帧 |
 | 原生 DS4 身份 | 报告描述符与 64 字节输入报告严格按 DualShock 4 规范实现，主机识别为 `054C:09CC` DualShock 4，无需驱动、无需映射软件 |
 | 双模式启动 | 直接插线 → **DS4 HID 手柄模式**；按住 **Share(PB12)** 插线 → **CDC 配置模式**（虚拟串口，给网页工具用） |
-| 摇杆处理 | 12-bit ADC 采样，四轴独立 `min / center / max` 校准、左右独立 12-bit 计数死区（0~2047）、四轴独立软件反转、死区外满量程映射 |
+| 摇杆处理 | 双 ADC1+ADC2 规则同步 + DMA Normal 单次无中断触发（12 MHz，4.33 µs 并行掩盖），四轴独立校准、左右独立 12-bit 计数死区、四轴独立软件反转、Q16 定点满量程映射 |
 | 按键与宏 | 26 路按键独立毫秒级时间窗口消抖（0~50 ms，默认 4 ms，与回报率无关）、26 路 32-bit 掩码动态重映射（支持一对多/多对一）、8 槽位 × 16 步宏引擎 |
-| 多配置与盲切 | 双层 A/B 扇区架构（全局硬件层 + 4 套独立配置，共 10 × 4 KB = 40 KB，`0x08036000`–`0x0803FFFF`），支持 `Share + △/□/○/×` 长按 3 秒免上位机盲切 |
-| MSP v1 协议 | 18 条命令：版本查询、配置读/写/保存/复位/状态、摇杆实时值、五步校准、实时输入快照（`0x1B`）、多配置查询与切换（`0x1C`/`0x1D`）、设备重启 |
+| 多配置与盲切 | 双层 A/B 扇区架构（全局硬件层 + 4 套独立配置，共 10 × 4 KB = 40 KB，`0x08036000`–`0x0803FFFF`），支持 `Share + △/□/○/×` 长按 3 秒免上位机盲切，每套配置独立可选 JIT 晚装填 |
+| MSP v1 协议 | 19 条命令：版本查询、配置读/写/保存/复位/状态、摇杆实时值、五步校准、实时输入快照（`0x1B`）、多配置查询与切换（`0x1C`/`0x1D`）、JIT 诊断查询（`0x1E`）、设备重启 |
 | 确定性发送 | 发送完全由主机令牌驱动（端点完成回调解锁），没有软件节拍循环，不存在报文撕裂 |
 | 诊断能力 | 可选的代码段耗时统计（`Driver/stat`，默认编译为空），丢帧计数可经 MSP/串口读出 |
 
@@ -43,7 +43,7 @@ HID 中断端点最小可到 `bInterval = 1`，即 **125 µs 一帧（8 kHz 回�
 |---|---|
 | MCU | CH32V307VCT6 — RISC-V 青稞 V4F，RV32IMACXW，144 MHz，288 KB Flash / 32 KB RAM（LQFP-100） |
 | USB | USB 2.0 高速设备（480 Mbps），片内高速 PHY，`bcdUSB = 0x0200` |
-| 摇杆 | 双摇杆，ADC1 轮询采样（未用 DMA） |
+| 摇杆 | 双摇杆，双 ADC1+ADC2 规则同步 + DMA1 Normal 单次触发（4.33 µs，无中断） |
 | 按键 | 主板轻触开关 + FPC 按键板（二选一/并联，MCU 侧引脚相同）；另有 1 个 BOOT0 拨动开关 |
 | 存储 | 片内 Flash，划出 5 组独立 A/B 双扇区（10 × 4 KB = 40 KB，`0x08036000`–`0x0803FFFF`）存放全局参数与 4 套独立配置 |
 | LED | **无**。v0.2.0 主板没有板载用户 LED，`board_led_write()` 是刻意的空实现 |
@@ -55,13 +55,13 @@ HID 中断端点最小可到 `bInterval = 1`，即 **125 µs 一帧（8 kHz 回�
 | HSE | 8 MHz | 外部晶振 |
 | SYSCLK / HCLK | 144 MHz | PLL = HSE × 18 |
 | PCLK1（APB1） | 72 MHz | HCLK / 2 —— USART2（调试串口）、TIM2（×2 = 144 MHz 定时器时钟） |
-| PCLK2（APB2） | 72 MHz | HCLK / 2 —— 刻意降频，使 **ADC = 72 / 8 = 9 MHz**，严格落在数据手册 14 MHz 上限之内 |
+| PCLK2（APB2） | 72 MHz | HCLK / 2 —— 刻意降频，使 **ADC = 72 / 6 = 12 MHz**，严格落在数据手册 14 MHz 上限之内 |
 | USBHS | 480 MHz | USBHS PLL 参考时钟 = HSE/2 = 4 MHz |
-| ADC1 | 9 MHz | `RCC_ADCCLKConfig(RCC_PCLK2_Div8)`；71.5 + 12.5 = 84 个 ADC 周期 ≈ **9.3 µs/通道**，四通道约 37 µs/帧 |
+| ADC1 / ADC2 | 12 MHz | `RCC_ADCCLKConfig(RCC_PCLK2_Div6)`；13.5 + 12.5 = 26 周期，双 ADC 规则同步 2-Rank 共 **4.33 µs** |
 
 > 为什么 PCLK2 不跑 144 MHz：ADC 时钟只能由 PCLK2 做 /2…/8 分频（`CFGR0.ADCPRE` 仅 2 位，
 > 没有 /16），PCLK2 = 144 MHz 时最低只能到 18 MHz，超出手册 fADC ≤ 14 MHz 上限 28%。
-> 降到 72 MHz 后 ADC = 9 MHz 完全合规；本项目 APB2 上只挂了 GPIO/ADC（USART1 未使用），
+> 降到 72 MHz 后 ADC = 12 MHz 完全合规；本项目 APB2 上只挂了 GPIO/ADC（USART1 未使用），
 > 降频没有任何功能代价。
 
 ### 2.3 USB、调试与模式选择引脚
@@ -76,7 +76,7 @@ HID 中断端点最小可到 `bInterval = 1`，即 **125 µs 一帧（8 kHz 回�
 | 模式选择 | PB12 | 上电瞬间采样一次：**低电平 = CDC 配置模式**，高电平 = DS4 HID 模式。与 Share 键共用同一引脚 |
 | 调试串口 TX | PA2 | `USART2_TX`，115200 8N1，printf 重定向（`Debug/debug.h` 中 `DEBUG = DEBUG_UART2`）。v0.2.0 主板未引出该引脚，需要看日志时自行飞线 |
 
-### 2.4 摇杆（ADC1）
+### 2.4 摇杆（双 ADC1+ADC2 规则同步 + DMA1）
 
 | 轴 | 引脚 | ADC 通道 | 方向处理 |
 |---|---|---|---|
@@ -85,8 +85,9 @@ HID 中断端点最小可到 `bInterval = 1`，即 **125 µs 一帧（8 kHz 回�
 | 右摇杆 X（RX） | **PA6** | `ADC_Channel_6` | **固件取反**（`v = 4095 - v`） |
 | 右摇杆 Y（RY） | **PA5** | `ADC_Channel_5` | 直通 |
 
-PA5/PA6、PC4/PC5 配置为 `GPIO_Mode_AIN`。四路转换串行轮询，带**有界超时保护**
-（约 400 µs 上限，超时返回该通道上一次有效值），ADC 异常不会把主循环拖死。
+PA5/PA6、PC4/PC5 配置为 `GPIO_Mode_AIN`。每帧入口软件触发一次双 ADC 规则同步扫描（DMA1 Normal
+单次无中断搬运，4.33 µs 与按键扫描并行掩盖），带**50 µs 有界超时保护**（超时回退上一次有效样本），
+ADC 异常不会把主循环拖死或输出全 0 极值。
 
 > 注意：两个摇杆的 X/Y 网络名在原理图上是交叉的（左摇杆 X 接 `JS2.Y_OUT`），
 > 上表是实测确认后的**逻辑轴**映射，不要按网表引脚名直译。
@@ -241,6 +242,7 @@ make -B all          # 全量重编
 | `0x1B` | MSP_INPUT_SNAPSHOT | — → 16 B：`[buttons:u32][lx,ly,rx,ry:u16×4][micros:u32]`（宏录制快照） |
 | `0x1C` | MSP_PROFILE_GET | — → 131 B：`[active:1B][count:1B=4][shortcut:1B][name0..3:32B×4]` |
 | `0x1D` | MSP_PROFILE_SWITCH | `[profile_idx:0..3]` → `[active:1B][status:1B]`（热切配置并落盘全局层） |
+| `0x1E` | MSP_JIT_DIAG | — → 28 B 小端：`[enabled,locked,period,margin,delay,fire,miss,nak,drop,stall]` |
 
 状态码：`0` 成功 · `1` 通用错误 · `2` 无效 ID · `3` 数据非法 · `4` Flash 写失败。
 
@@ -255,6 +257,7 @@ make -B all          # 全量重编
 | 5~12 | `macro_slot` (×8) | 配置层 | 236 B | 触发掩码 + 长按阈值 + 模式/标志 + 最多 16 步动作 | 步数 `0~16`、`hold_ms ≤ 10000`、未用步全 0 |
 | 13 | `system_global` | 全局层 | 4 B | `active_profile` (0..3)、`shortcut_switch_enable` (0/1)、`reserved[2]` | 激活号须与当前一致（切槽走 `0x1D`）、保留字节为 0 |
 | 14 | `profile_meta` | 配置层 | 32 B | `name[32]`（UTF-8 配置名） | `name[0] != '\0'` 且 `name[31] == '\0'` |
+| 15 | `profile_advanced` | 配置层 | 4 B | `jit_enable` (0/1，默认 0)、`reserved[3]` | `jit_enable <= 1`、保留字节为 0（开启即启用数字 PLL + TIM4 晚装填） |
 
 非法值在**写入 RAM 之前**就被拒绝（返回 `MSP_STATUS_INVALID_DATA`）；保存时只要有任何
 一组当前非法，整次保存直接拒绝——不会出现"合法 CRC 包裹非法数据"的情况。

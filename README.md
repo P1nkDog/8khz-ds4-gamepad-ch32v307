@@ -25,10 +25,10 @@ Web configurator: [P1nkDog/ds4-gamepad-configurator](https://github.com/P1nkDog/
 | Polling rate | 250 / 500 / 1000 / 2000 / 4000 / 8000 Hz, selected in the configurator (default **1000 Hz**). Implemented as HID `bInterval = 6 … 1`, so 8 kHz = 125 µs per report |
 | Native DS4 identity | Report descriptor + 64-byte input report follow the DualShock 4 spec; the host sees a plain `054C:09CC` DualShock 4 with no driver, no remapper |
 | USB mode at boot | Plain plug → **DS4 HID mode**; hold **Share (PB12)** while plugging in → **CDC configuration mode** (virtual serial port for the browser tool) |
-| Sticks | 12-bit ADC, per-axis `min / center / max` calibration, independent left/right 12-bit count deadzone (0–2047), per-axis software invert, full-scale mapping outside the deadzone |
+| Sticks | Dual ADC1+ADC2 regular-simultaneous + DMA Normal single-trigger (12 MHz, 4.33 µs overlapped with button scan), per-axis calibration, independent 12-bit deadzone, per-axis invert, Q16 full-scale mapping |
 | Buttons & macros | Per-key independent millisecond debounce (0–50 ms, default 4 ms, poll-rate independent), 26-input 32-bit mask dynamic remapping (1-to-many / many-to-1), 8-slot × 16-step macro engine |
-| Multi-profile & shortcut | Dual-layer A/B Flash sectors (global hardware layer + 4 independent profiles, 10 × 4 KB = 40 KB at `0x08036000`–`0x0803FFFF`), plus `Share + △/□/○/×` 3 s hold blind switching |
-| MSP v1 protocol | 18 commands: version query, config get/set/save/reset/status, live stick values, 5-step stick calibration, live input snapshot (`0x1B`), profile overview/switch (`0x1C`/`0x1D`), device reboot |
+| Multi-profile & shortcut | Dual-layer A/B Flash sectors (global hardware layer + 4 independent profiles, 10 × 4 KB = 40 KB at `0x08036000`–`0x0803FFFF`), `Share + △/□/○/×` 3 s hold blind switching, per-profile JIT late-packing toggle |
+| MSP v1 protocol | 19 commands: version query, config get/set/save/reset/status, live stick values, 5-step stick calibration, live input snapshot (`0x1B`), profile overview/switch (`0x1C`/`0x1D`), JIT diagnostics (`0x1E`), device reboot |
 | Deterministic send path | Report transmission is host-token driven (endpoint-completion callback), no software pacing loop, no frame tearing |
 | Diagnostics | Optional block-time profiler (`Driver/stat`) printing over the debug UART; drop-frame counter readable via MSP/log |
 
@@ -42,7 +42,7 @@ Web configurator: [P1nkDog/ds4-gamepad-configurator](https://github.com/P1nkDog/
 |---|---|
 | MCU | CH32V307VCT6 — RISC-V QingKe V4F, RV32IMACXW, 144 MHz, 288 KB Flash / 32 KB RAM (LQFP-100) |
 | USB | USB 2.0 High-Speed (480 Mbps) device, on-chip HS PHY, `bcdUSB = 0x0200` |
-| Sticks | Two analog sticks, sampled through ADC1 (polled, no DMA) |
+| Sticks | Two analog sticks, dual ADC1+ADC2 regular-simultaneous + DMA1 Normal single-trigger (4.33 µs, no IRQ) |
 | Buttons | Tactile switches on the main board + FPC key panel; one BOOT0 slide switch |
 | Storage | Internal Flash, 5 independent A/B sector pairs (10 × 4 KB = 40 KB, `0x08036000`–`0x0803FFFF`) for global layer + 4 profiles |
 | LED | **None. The v0.2.0 board has no user LED** — `board_led_write()` is intentionally a no-op |
@@ -54,9 +54,9 @@ Web configurator: [P1nkDog/ds4-gamepad-configurator](https://github.com/P1nkDog/
 | HSE | 8 MHz | External crystal |
 | SYSCLK / HCLK | 144 MHz | PLL = HSE × 18 |
 | PCLK1 (APB1) | 72 MHz | HCLK / 2 — USART2 (debug), TIM2 (×2 = 144 MHz timer clock) |
-| PCLK2 (APB2) | 72 MHz | HCLK / 2 — deliberately divided so **ADC = 72 / 8 = 9 MHz**, inside the 14 MHz datasheet limit |
+| PCLK2 (APB2) | 72 MHz | HCLK / 2 — deliberately divided so **ADC = 72 / 6 = 12 MHz**, inside the 14 MHz datasheet limit |
 | USBHS | 480 MHz | USBHS PLL from HSE/2 = 4 MHz reference |
-| ADC1 | 9 MHz | `RCC_ADCCLKConfig(RCC_PCLK2_Div8)`; 71.5 + 12.5 = 84 cycles ≈ **9.3 µs per conversion**, 4 channels ≈ 37 µs per frame |
+| ADC1 / ADC2 | 12 MHz | `RCC_ADCCLKConfig(RCC_PCLK2_Div6)`; 13.5 + 12.5 = 26 cycles, dual-ADC simultaneous 2-Rank = **4.33 µs** |
 
 ### 2.3 USB, debug and mode-select pins
 
@@ -70,7 +70,7 @@ Web configurator: [P1nkDog/ds4-gamepad-configurator](https://github.com/P1nkDog/
 | Mode select | PB12 | Sampled once at boot: **low = CDC config mode**, high = DS4 HID mode. Same pin as the Share button |
 | Debug UART TX | PA2 | `USART2_TX`, 115200 8N1, printf retarget (`Debug/debug.h`, `DEBUG = DEBUG_UART2`). Not broken out on the v0.2.0 board — wire it manually if you need logs |
 
-### 2.4 Analog sticks (ADC1)
+### 2.4 Analog sticks (Dual ADC1+ADC2 simultaneous + DMA1)
 
 | Axis | Pin | ADC channel | Polarity |
 |---|---|---|---|
@@ -79,9 +79,10 @@ Web configurator: [P1nkDog/ds4-gamepad-configurator](https://github.com/P1nkDog/
 | Right X (RX) | **PA6** | `ADC_Channel_6` | **Inverted in firmware** (`v = 4095 - v`) |
 | Right Y (RY) | **PA5** | `ADC_Channel_5` | Direct |
 
-PA5/PA6 and PC4/PC5 are configured as `GPIO_Mode_AIN`. The four conversions are polled
-sequentially with a bounded timeout (~400 µs guard) that falls back to the last valid sample,
-so a dead ADC can never hang the main loop.
+PA5/PA6 and PC4/PC5 are configured as `GPIO_Mode_AIN`. Each frame triggers a single dual-ADC
+regular-simultaneous scan via DMA1 Normal (no IRQ, 4.33 µs overlapped with button scanning),
+with a bounded 50 µs timeout that falls back to the last valid sample so a dead ADC can never
+hang the main loop or emit zeroed extremes.
 
 ### 2.5 Buttons
 
@@ -237,6 +238,7 @@ reply   : '$' 'M' '>' <size:1> <cmd:1> <payload:size> <crc:1>
 | `0x1B` | MSP_INPUT_SNAPSHOT | — → 16 B: `[buttons:u32][lx,ly,rx,ry:u16×4][micros:u32]` (macro recording snapshot) |
 | `0x1C` | MSP_PROFILE_GET | — → 131 B: `[active:1B][count:1B=4][shortcut:1B][name0..3:32B×4]` |
 | `0x1D` | MSP_PROFILE_SWITCH | `[profile_idx:0..3]` → `[active:1B][status:1B]` (hot-switch profile & persist global layer) |
+| `0x1E` | MSP_JIT_DIAG | — → 28 B LE: `[enabled,locked,period,margin,delay,fire,miss,nak,drop,stall]` |
 
 Status codes: `0` OK · `1` generic error · `2` invalid id · `3` invalid data · `4` flash error.
 
@@ -251,6 +253,7 @@ Status codes: `0` OK · `1` generic error · `2` invalid id · `3` invalid data 
 | 5–12 | `macro_slot` (×8) | Profile | 236 B | trigger mask + hold ms + mode/flags + up to 16 steps | steps `0…16`, `hold_ms ≤ 10000`, unused steps all 0 |
 | 13 | `system_global` | Global | 4 B | `active_profile` (0..3), `shortcut_switch_enable` (0/1), `reserved[2]` | `active_profile` must match current slot (use `0x1D` to switch), reserved bytes 0 |
 | 14 | `profile_meta` | Profile | 32 B | `name[32]` (UTF-8 profile name) | `name[0] != '\0'` and `name[31] == '\0'` |
+| 15 | `profile_advanced` | Profile | 4 B | `jit_enable` (0/1, default 0), `reserved[3]` | `jit_enable <= 1`, reserved bytes 0 (enables digital PLL + TIM4 JIT late-packing) |
 
 Illegal values are rejected **before** they reach RAM (`MSP_STATUS_INVALID_DATA`), and a save is
 refused outright if any group is currently invalid, so corrupted parameters can never be written

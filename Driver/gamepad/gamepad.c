@@ -30,11 +30,13 @@ static GamepadState state;
 //--------------------------------------------------------------------+
 static uint32_t gamepad_build_logical_mask(uint32_t raw_buttons, const ButtonMapConfig *cfg){
     uint32_t logical = 0;
+    uint32_t bits = raw_buttons & ((1UL << BUTTON_MAP_COUNT) - 1UL);
 
-    for (uint8_t i = 0; i < BUTTON_MAP_COUNT; i++) {
-        if ((raw_buttons & (1UL << i)) != 0U) {
-            logical |= (cfg->mask[i] & DS4_LOGICAL_MASK_ALL);
-        }
+    // 稀疏位遍历：无按键按下时 0 次循环，按下 k 个键仅循环 k 次
+    while (bits != 0U) {
+        uint8_t i = (uint8_t)__builtin_ctz(bits);
+        bits &= ~(1UL << i);
+        logical |= (cfg->mask[i] & DS4_LOGICAL_MASK_ALL);
     }
 
     return logical;
@@ -205,10 +207,8 @@ static bool macro_advance(uint32_t now_us, MacroFrame *frame){
     return true;
 }
 
-//每帧调用：维护触发状态机，产出本帧的宏输出
-static void macro_update(uint32_t buttons, MacroFrame *frame){
-
-    const uint32_t now_us = micros();
+//每帧调用：维护触发状态机，产出本帧的宏输出（复用帧内共享 now_us）
+static void macro_update(uint32_t buttons, uint32_t now_us, MacroFrame *frame){
 
     frame->logical    = 0U;
     frame->block_mask = 0U;
@@ -343,8 +343,8 @@ static void macro_stop_all(void){
     macro_reset();
 }
 
-//盲切状态机：每帧调用一次，入参是**消抖后的原始物理按键掩码**
-static void profile_shortcut_update(uint32_t raw_buttons){
+//盲切状态机：每帧调用一次，入参是**消抖后的原始物理按键掩码**与本帧共享 now_us
+static void profile_shortcut_update(uint32_t raw_buttons, uint32_t now_us){
 
     //--- 总开关关闭：连状态一起清掉，重新开启后必须重新观测空闲帧
     if (!config_is_shortcut_switch_enabled()) {
@@ -384,12 +384,12 @@ static void profile_shortcut_update(uint32_t raw_buttons){
     //刚按下或中途换键：重新起计时
     if (matched != shortcut_target) {
         shortcut_target   = matched;
-        shortcut_start_us = micros();
+        shortcut_start_us = now_us;
         return;
     }
 
     //微秒无符号差值：32 位计数器 71.58 分钟回绕一次也不会误判成"已满 3 秒"
-    if ((uint32_t)(micros() - shortcut_start_us) < PROFILE_SHORTCUT_HOLD_US) return;
+    if ((uint32_t)(now_us - shortcut_start_us) < PROFILE_SHORTCUT_HOLD_US) return;
 
     //--- 触发：先锁死本轮，再清宏状态，最后切配置
     shortcut_locked   = true;
@@ -437,34 +437,39 @@ void gamepad_process(){
     uint32_t btn;
     const JoystickOutput *joy;
 
-    joystick_process();
-    input_read_buttons(&btn);
+    //先触发双 ADC 规则同步转换（4.33us），硬件转换期间 CPU 并行处理按键、盲切、
+    //宏状态机与按键重映射，等 joystick_process() 读结果时 DMA 已就绪，零异步拍频且零空等。
+    input_trigger_joystick();
+
+    //帧内只取一次 micros()，供消抖、盲切与宏引擎共享，避免单帧多次关全局中断
+    const uint32_t now_us = micros();
+
+    input_read_buttons_at(&btn, now_us);
 
     //配置盲切状态机：用**原始物理按键**判断（不经过按键重映射，否则用户把 Share
     //  改成别的功能后就再也切不了配置）。放在宏引擎之前：切换成功后同一帧就能
     //  按新配置的宏表运行，且宏状态已在切换前被清空。
-    profile_shortcut_update(btn);
+    profile_shortcut_update(btn, now_us);
 
-    joy = joystick_get_output();
-    state.lx = joy->lx;
-    state.ly = joy->ly;
-    state.rx = joy->rx;
-    state.ry = joy->ry;
-
-    //配置组缺失（未注册 / 初始化异常）时回落到出厂映射表：
-    //  宁可让按键按出厂功能走，也不要出现"整机没按键"。
-    const ButtonMapConfig *cfg =
-        (const ButtonMapConfig *)config_get(CONFIG_ID_BUTTON_MAP);
-    if (cfg == NULL) cfg = &buttonMapDefault;
+    //热路径直接引用全局工作集 g_buttonMap（RAM 地址不变），省去每帧线性查表
+    const ButtonMapConfig *cfg = &g_buttonMap;
 
     //宏引擎：先跑状态机，拿到本帧的「逻辑位叠加 / 摇杆偏移 / 触发键屏蔽」
     MacroFrame frame;
-    macro_update(btn, &frame);
+    macro_update(btn, now_us, &frame);
 
     //普通映射用"扣掉屏蔽位"的物理按键，宏的动作位再按位或叠加：
     //  这样多对一、一对多、宏叠加三种语义可以共存，且互不覆盖。
     uint32_t logical = gamepad_build_logical_mask(btn & ~frame.block_mask, cfg) | frame.logical;
     gamepad_apply_logical(logical);
+
+    //此时双 ADC 2-Rank 同步扫描（4.33us）已被上述按键处理完全掩盖，直接取数并映射
+    joystick_process();
+    joy = joystick_get_output();
+    state.lx = joy->lx;
+    state.ly = joy->ly;
+    state.rx = joy->rx;
+    state.ry = joy->ry;
 
     //摇杆融合（非侵入）：偏移为 0 的轴一律保留物理摇杆读数
     if (frame.axis[0] != 0) state.lx = macro_axis_output(frame.axis[0]);

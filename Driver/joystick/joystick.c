@@ -9,6 +9,7 @@
 #include "joystick.h"
 #include "config.h"
 #include "input.h"
+#include "us_timer.h"
 #include <string.h>
 
 //--------------------------------------------------------------------+
@@ -67,6 +68,18 @@ typedef enum{
 // 静态变量
 //--------------------------------------------------------------------+
 
+typedef struct{
+    uint16_t min;
+    uint16_t center;
+    uint16_t max;
+    uint16_t dz;
+    int32_t  denom_neg;
+    int32_t  denom_pos;
+    uint32_t scale_neg_q16;
+    uint32_t scale_pos_q16;
+    bool     valid;
+} AxisScaleCache;
+
 static CalibState calib_state;
 static JoystickOutput joy_out;
 static uint16_t raw_logical[4]; //4轴逻辑原始值（取反后）
@@ -74,6 +87,7 @@ static uint16_t track_min[4];
 static uint16_t track_center[4];
 static uint16_t track_max[4];
 static JoystickCalibConfig calib_backup; //校准前快照，用于 cancel/失败回滚
+static AxisScaleCache axis_cache[4];     //各轴 Q16 倒数乘法缓存（消除热路径除法）
 
 
 //--------------------------------------------------------------------+
@@ -100,54 +114,69 @@ static uint16_t joystick_read_axis(uint8_t axis, const JoystickData *raw){
 //单轴死区外满量程映射（12-bit 计数死区：deadzone_counts 即死区半径，单位 ADC count）
 //  invert = 后置软件反转：只翻最终映射结果，不参与 raw/标定的坐标系，
 //  因此切换反转不会影响已标定的 min/center/max，也无需重新校准。
-static uint16_t joystick_map_axis(uint16_t raw, const JoystickCalibration *calib, uint16_t deadzone_counts, bool invert){
+//  热路径优化：按轴缓存 Q16 倒数缩放因子，仅在标定/死区变更时重算除法，稳态零除法。
+static uint16_t joystick_map_axis(uint8_t axis, uint16_t raw, const JoystickCalibration *calib, uint16_t deadzone_counts, bool invert){
     if(deadzone_counts > JOYSTICK_DEADZONE_MAX) deadzone_counts = JOYSTICK_DEADZONE_MAX;
 
-    int32_t center = calib->center;
-    int32_t min = calib->min;
-    int32_t max = calib->max;
-    int32_t half_neg = center - min;
-    int32_t half_pos = max - center;
-    //死区半径直接取计数值，左右两侧对称
-    int32_t dz_neg = (int32_t)deadzone_counts;
-    int32_t dz_pos = (int32_t)deadzone_counts;
+    AxisScaleCache *c = &axis_cache[axis];
+    if (!c->valid ||
+        c->min != calib->min ||
+        c->center != calib->center ||
+        c->max != calib->max ||
+        c->dz != deadzone_counts) {
+        int32_t dn = (int32_t)calib->center - (int32_t)calib->min - (int32_t)deadzone_counts;
+        int32_t dp = (int32_t)calib->max - (int32_t)calib->center - (int32_t)deadzone_counts;
+        c->min           = calib->min;
+        c->center        = calib->center;
+        c->max           = calib->max;
+        c->dz            = deadzone_counts;
+        c->denom_neg     = dn;
+        c->denom_pos     = dp;
+        c->scale_neg_q16 = (dn > 0) ? (((uint32_t)JOYSTICK_OUTPUT_MID << 16) / (uint32_t)dn) : 0u;
+        c->scale_pos_q16 = (dp > 0) ? (((uint32_t)(JOYSTICK_OUTPUT_MAX - JOYSTICK_OUTPUT_MID) << 16) / (uint32_t)dp) : 0u;
+        c->valid         = true;
+    }
 
-    //先算出"未反转"的最终映射结果，再统一做后置反转，保证只有一条返回路径
+    const int32_t center = (int32_t)c->center;
+    const int32_t min    = (int32_t)c->min;
+    const int32_t dz     = (int32_t)c->dz;
+    const int32_t r      = (int32_t)raw;
+
     uint16_t out;
 
-    //以下边界比较全部走 int32_t 有符号运算：
-    //  deadzone_counts 可大于 center（例如 center=1200、死区=2047），若沿用
-    //  (uint16_t)(center - dz_neg) 强转，负数会被解释成 64xxx 的大正数，
-    //  死区窗口整体翻转，映射结果反向。
-    if ((int32_t)raw >= (center - dz_neg) && (int32_t)raw <= (center + dz_pos)) {
+    if (r >= (center - dz) && r <= (center + dz)) {
         //死区内：静止零漂恒为正中
         out = JOYSTICK_OUTPUT_MID;
-    } else if ((int32_t)raw < (center - dz_neg)) {
+    } else if (r < (center - dz)) {
         //死区外负方向
-        int32_t denom = half_neg - dz_neg;
-        if(denom <= 0){
+        if (c->denom_neg <= 0) {
             out = JOYSTICK_OUTPUT_MID;
+        } else if (r <= min) {
+            out = 0u;
         } else {
-            int32_t v = ((int32_t)raw - min) * JOYSTICK_OUTPUT_MID / denom;
-            if(v > JOYSTICK_OUTPUT_MID -1) v = JOYSTICK_OUTPUT_MID -1;
-            if(v < 0) v = 0;
+            uint32_t v = ((uint32_t)(r - min) * c->scale_neg_q16) >> 16;
+            if (v > (uint32_t)(JOYSTICK_OUTPUT_MID - 1)) v = (uint32_t)(JOYSTICK_OUTPUT_MID - 1);
             out = (uint16_t)v;
         }
     } else {
         //死区外正方向
-        int32_t denom = half_pos - dz_pos;
-        if(denom <= 0){
+        if (c->denom_pos <= 0) {
             out = JOYSTICK_OUTPUT_MID;
         } else {
-            int32_t t = ((int32_t)raw - center - dz_pos) * (JOYSTICK_OUTPUT_MAX - JOYSTICK_OUTPUT_MID) / denom;
-            if(t < 0) t = 0;
-            if(t > JOYSTICK_OUTPUT_MAX - JOYSTICK_OUTPUT_MID) t = JOYSTICK_OUTPUT_MAX - JOYSTICK_OUTPUT_MID;
-            out = (uint16_t)(JOYSTICK_OUTPUT_MID + t);
+            int32_t delta = r - center - dz;
+            if (delta >= c->denom_pos) {
+                out = JOYSTICK_OUTPUT_MAX;
+            } else {
+                uint32_t t = ((uint32_t)delta * c->scale_pos_q16) >> 16;
+                if (t > (uint32_t)(JOYSTICK_OUTPUT_MAX - JOYSTICK_OUTPUT_MID)) {
+                    t = (uint32_t)(JOYSTICK_OUTPUT_MAX - JOYSTICK_OUTPUT_MID);
+                }
+                out = (uint16_t)(JOYSTICK_OUTPUT_MID + t);
+            }
         }
     }
 
-    //后置反转：中点(2048)保持不动，确保死区内静止零漂严格居中；
-    //  其余有效位移对称翻转（4095 <-> 0、2048 <-> 2047）。
+    //后置反转：中点(2048)保持不动，确保死区内静止零漂严格居中
     if (invert && out != JOYSTICK_OUTPUT_MID) {
         out = (uint16_t)(JOYSTICK_OUTPUT_MAX - out);
     }
@@ -184,10 +213,16 @@ bool joystick_calib_sample_center(void){
     uint32_t sum[4] = {0, 0, 0, 0};
     const uint8_t N = 16;
 
+    //同步单次触发采 16 帧求平均：每次间隔约 25us（合计约 0.47ms），
+    //既保证 16 份独立新样本，又避免背靠背采在同一瞬间纹波相位上。
     for(uint8_t i = 0; i < N; i++){
+        input_trigger_joystick();
         input_read_joystick(&raw);
         for(uint8_t a = 0; a < 4; a++){
             sum[a] += joystick_read_axis(a, &raw);
+        }
+        uint32_t t0 = micros();
+        while ((uint32_t)(micros() - t0) < 25u) {
         }
     }
 
@@ -309,14 +344,15 @@ bool joystick_calib_is_active(void){
 void joystick_init(void){
     calib_state = CALIB_IDLE;
     memset(&joy_out, 0, sizeof(joy_out));
+    memset(axis_cache, 0, sizeof(axis_cache));
 }
 
 //摇杆进程
 void joystick_process(void){
     JoystickData raw;
-    const JoystickCalibConfig *calib = (const JoystickCalibConfig *)config_get(CONFIG_ID_JOYSTICK_CALIB);
-    const GamepadSettings *settings = (const GamepadSettings *)config_get(CONFIG_ID_GAMEPAD_SETTINGS);
-    if(calib == NULL || settings == NULL) return;
+    //热路径直接读全局工作集（RAM 地址不变），省去每帧 2 次 config_get() 线性查表
+    const JoystickCalibConfig *calib    = &g_joystickCalib;
+    const GamepadSettings     *settings = &g_gamepadSettings;
 
     input_read_joystick(&raw);
 
@@ -328,15 +364,6 @@ void joystick_process(void){
         joystick_calib_update(a, v);
 
         //死区外满量程映射
-        //  跟踪期间不映射，直接输出中点：此时 min/max 尚未标定完，做映射会把
-        //  "只推了一半"当成满量程输出；同时活动配置全程保持上一次的合法校准，
-        //  不再出现 min==center==max 的非法中间态（见 joystick_calib_track_start）。
-        //
-        //  CALIB_CENTER_SAMPLED 同样输出中点，保持校准流程中摇杆预览稳定居中。
-        //  而 min/max 还是上一次校准的结果。只要新 center 落在旧 [min,max] 之外
-        //  （旧校准偏差大时会发生），half_pos 变负 → 死区窗口上界低于 center →
-        //  映射退化成"一侧 0..2047、另一侧恒 2048"的半量程中间态。
-        //  采样完成到开始跟踪之间的这段窗口，用户在上位机预览里能直接看到轴跳。
         uint16_t out;
         if (calib_state == CALIB_TRACKING || calib_state == CALIB_CENTER_SAMPLED) {
             out = JOYSTICK_OUTPUT_MID;
@@ -346,7 +373,7 @@ void joystick_process(void){
                                                          : settings->deadzone_right;
             //轴向反转位：轴编号枚举 0=LX 1=LY 2=RX 3=RY 与掩码位序一一对应
             bool invert = (settings->invert_mask & (uint8_t)(1U << a)) != 0U;
-            out = joystick_map_axis(v, &calib->calib[a], dz, invert);
+            out = joystick_map_axis(a, v, &calib->calib[a], dz, invert);
         }
         switch (a) {
             case AXIS_LX: joy_out.lx = out; break;
