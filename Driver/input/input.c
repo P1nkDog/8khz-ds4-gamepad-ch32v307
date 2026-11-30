@@ -11,6 +11,7 @@
 #include "config.h"
 #include "us_timer.h"
 #include "input_adc_dma.h"
+#include "lat_probe.h"
 
 //--------------------------------------------------------------------+
 // 按键消抖状态（26 键独立时间窗口）
@@ -158,10 +159,12 @@ void input_read_buttons_at(uint32_t *buttons, uint32_t now_us){
     if ((pd & GPIO_Pin_2)  == 0u) raw |= INPUT_MASK_BTN2;
     if ((pd & GPIO_Pin_3)  == 0u) raw |= INPUT_MASK_BTN3;
     if ((pd & GPIO_Pin_4)  == 0u) raw |= INPUT_MASK_BTN4;
+#if !LAT_PROBE_ENABLE
     if ((pd & GPIO_Pin_5)  == 0u) raw |= INPUT_MASK_BTN5;
     if ((pd & GPIO_Pin_6)  == 0u) raw |= INPUT_MASK_BTN6;
     if ((pd & GPIO_Pin_7)  == 0u) raw |= INPUT_MASK_BTN7;
     if ((pb & GPIO_Pin_3)  == 0u) raw |= INPUT_MASK_BTN8;
+#endif
 
     // 26 键独立时间窗口消抖（O(1) 读全局设置；稳态无变化位时零循环跳过）
     uint8_t debounce_ms = g_gamepadSettings.debounce_ms;

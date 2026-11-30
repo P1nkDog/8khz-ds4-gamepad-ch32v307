@@ -17,6 +17,7 @@
 #include "us_timer.h"
 #include "usb_descriptors.h"
 #include "usb_jit.h"
+#include "lat_probe.h"
 #include "portable/wch/ch32_usbhs_reg.h"   // USBHS 中断标志位宏（位于 TinyUSB 子模块内，仅只读引用）
 
 //--------------------------------------------------------------------+
@@ -38,6 +39,7 @@ __attribute__((interrupt)) void USBHS_IRQHandler(void) {
       ((int_flag & USBHS_TRANSFER_FLAG) != 0u) &&
       ((int_status & MASK_UIS_TOKEN) == USBHS_TOKEN_PID_IN) &&
       ((int_status & MASK_UIS_ENDP) == 1u)) {
+    LAT_PROBE_ON_EP1_IN_ACK();
     usb_jit_on_ep1_in_complete();
   }
   #endif

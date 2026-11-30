@@ -15,6 +15,7 @@
 #include "ds4_driver.h"
 #include "us_timer.h"
 #include "config.h"
+#include "lat_probe.h"
 
 //--------------------------------------------------------------------+
 // 报告布局编译期断言（报告描述符声明 63 字节 + Report ID = 64）
@@ -170,6 +171,7 @@ void ds4_process(const GamepadState *state) {
     s_report.rightTrigger   = state->buttonR2 ? 0xFF : 0x00;
 
     ds4_send_report(&s_report);
+    LAT_PROBE_PACK_END(s_report.rightStickX);
 }
 
 
