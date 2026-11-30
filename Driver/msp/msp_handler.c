@@ -119,6 +119,11 @@ static void msp_send_reply(uint8_t cmd, const uint8_t *data, uint8_t len) {
         Delay_Ms(1);
     }
 
+    // 等待超时后若连接已断开或 FIFO 仍装不下整帧，直接整帧放弃，避免在线上写出半截帧
+    if (!tud_cdc_connected() || tud_cdc_write_available() < pos) {
+        return;
+    }
+
     uint16_t sent = 0;
     for (uint8_t retry = 0; retry < 3u; retry++) {
         sent = (uint16_t)(sent + (uint16_t)tud_cdc_write(msp_tx_buf + sent,
