@@ -600,6 +600,8 @@ void msp_process_byte(uint8_t byte) {
         case MSP_STATE_HEADER_M:
             if (byte == MSP_SYNC2) {
                 msp_state = MSP_STATE_HEADER_DIR;
+            } else if (byte == MSP_SYNC1) {
+                msp_state = MSP_STATE_HEADER_M;
             } else {
                 msp_state = MSP_STATE_IDLE;
             }
@@ -609,6 +611,8 @@ void msp_process_byte(uint8_t byte) {
             if (byte == MSP_DIR_REQUEST) {
                 msp_state = MSP_STATE_SIZE;
                 msp_rx_crc = 0;
+            } else if (byte == MSP_SYNC1) {
+                msp_state = MSP_STATE_HEADER_M;
             } else {
                 msp_state = MSP_STATE_IDLE;
             }
