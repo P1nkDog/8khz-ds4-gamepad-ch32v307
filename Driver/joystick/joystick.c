@@ -9,6 +9,7 @@
 #include "joystick.h"
 #include "config.h"
 #include "input.h"
+#include "us_timer.h"
 #include <string.h>
 
 //--------------------------------------------------------------------+
@@ -184,10 +185,16 @@ bool joystick_calib_sample_center(void){
     uint32_t sum[4] = {0, 0, 0, 0};
     const uint8_t N = 16;
 
+    //同步单次触发采 16 帧求平均：每次间隔约 25us（合计约 0.47ms），
+    //既保证 16 份独立新样本，又避免背靠背采在同一瞬间纹波相位上。
     for(uint8_t i = 0; i < N; i++){
+        input_trigger_joystick();
         input_read_joystick(&raw);
         for(uint8_t a = 0; a < 4; a++){
             sum[a] += joystick_read_axis(a, &raw);
+        }
+        uint32_t t0 = micros();
+        while ((uint32_t)(micros() - t0) < 25u) {
         }
     }
 

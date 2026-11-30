@@ -10,15 +10,11 @@
 #include "ch32v30x.h"
 #include "config.h"
 #include "us_timer.h"
-
-// 摇杆校准值
-static int16_t adc_calibrattion_val;
+#include "input_adc_dma.h"
 
 //--------------------------------------------------------------------+
 // 按键消抖状态（26 键独立时间窗口）
-//  旧实现是"最近 4 帧原始位图全等才输出稳定态"，稳定窗随轮询率等比缩放
-//  （8kHz = 0.5ms、1kHz = 4ms、250Hz = 16ms），同一个固件换个回报率档位
-//  手感就变了。这里改成每键记录"原始电平最后一次变化"的 micros() 时间戳：
+//  每键记录"原始电平最后一次变化"的 micros() 时间戳：
 //  原始电平与稳定态不一致、且已持续 >= debounce_ms 才翻转，
 //  稳定窗是与轮询率无关的恒定毫秒数。
 //
@@ -32,98 +28,8 @@ static uint32_t btn_stable;                                // 已通过消抖的
 static uint32_t btn_change_us[INPUT_DEBOUNCE_KEY_COUNT];    // 每键原始电平最后变化时刻
 
 //--------------------------------------------------------------------+
-// ADC初始化
+// ADC（已迁移到双 ADC + DMA 单次同步触发模块 input_adc_dma.c）
 //--------------------------------------------------------------------+
-static void adc_function_init(void)
-{
-	ADC_InitTypeDef ADC_InitStructure={0};
-	GPIO_InitTypeDef GPIO_InitStructure={0};
-
-	RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA, ENABLE );
-    RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOC, ENABLE );
-    RCC_APB2PeriphClockCmd(RCC_APB2Periph_ADC1, ENABLE );
-    // ADC 时钟 = PCLK2 / 8。Bsp/system_ch32v30x.c 的 SetSysClockTo144_HSE() 里
-    // PCLK2 已设为 HCLK/2 = 72MHz，因此 ADC = 72/8 = 9MHz，落在 CH32V307
-    // 数据手册 fADC ≤ 14MHz 的规格内。
-    // （本库 RCC_ADCCLKConfig() 只支持 /2、/4、/6、/8，CFGR0.ADCPRE 仅 2 位，没有 Div16。
-    //   旧配置 PCLK2=144MHz 时最低只能到 18MHz，超规格 28%，会牺牲有效位数与通道隔离度。
-    //   若日后把 PCLK2 改回 144MHz，必须同步修改这段说明。）
-    RCC_ADCCLKConfig(RCC_PCLK2_Div8);
-
-    // PA5/PA6 = 右摇杆 X/Y（ADC5/ADC6）
-    GPIO_InitStructure.GPIO_Pin = GPIO_Pin_5 | GPIO_Pin_6;
-    GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AIN;
-    GPIO_Init(GPIOA, &GPIO_InitStructure);
-
-    // PC4/PC5 = 左摇杆 X/Y（ADC14/ADC15）
-    GPIO_InitStructure.GPIO_Pin = GPIO_Pin_4 | GPIO_Pin_5;
-    GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AIN;
-    GPIO_Init(GPIOC, &GPIO_InitStructure);
-
-	ADC_DeInit(ADC1);
-	ADC_InitStructure.ADC_Mode = ADC_Mode_Independent;
-	ADC_InitStructure.ADC_ScanConvMode = DISABLE;
-	ADC_InitStructure.ADC_ContinuousConvMode = DISABLE;
-	ADC_InitStructure.ADC_ExternalTrigConv = ADC_ExternalTrigConv_None;
-	ADC_InitStructure.ADC_DataAlign = ADC_DataAlign_Right;
-	ADC_InitStructure.ADC_NbrOfChannel = 1;
-	ADC_Init(ADC1, &ADC_InitStructure);
-
-	// ADC_DMACmd(ADC1, ENABLE);
-	ADC_Cmd(ADC1, ENABLE);
-
-	ADC_BufferCmd(ADC1, DISABLE);   //disable buffer
-	ADC_ResetCalibration(ADC1);
-	while(ADC_GetResetCalibrationStatus(ADC1));
-	ADC_StartCalibration(ADC1);
-	while(ADC_GetCalibrationStatus(ADC1));
-	adc_calibrattion_val = Get_CalibrationValue(ADC1);	
-	
-}
-
-
-//--------------------------------------------------------------------+
-// ADC读取原始值
-//--------------------------------------------------------------------+
-
-//ADC 各通道最后一次有效转换结果（超时兜底用），按通道号索引
-static uint16_t adc_last_valid[16];
-
-//单次转换的等待圈数上限
-//  84 个 ADC 周期（71.5 采样 + 12.5 转换）@9MHz ≈ 9.3us，对应 144MHz 内核约 1340 周期；
-//  轮询循环每圈约 6 周期，正常情况几十圈就出结果。取 10000 圈（约 400us）
-//  留出 40 倍余量，同时保证"ADC 无响应"时不会把整机拖死。
-#define ADC_EOC_TIMEOUT_LOOPS 10000u
-
-static uint16_t adc_read_raw(uint8_t channel){
-    ADC_RegularChannelConfig(ADC1,channel,1,ADC_SampleTime_71Cycles5);
-    ADC_SoftwareStartConvCmd(ADC1,ENABLE);
-
-    //有界等待：ADC 时钟未使能 / ADC 被意外复位时，无超时的死等会让整个手柄静默挂死
-    //  （USB 还在、但一帧报告都不出，现场极难判断）。超时返回该通道上一次有效值，
-    //  让主循环继续跑下去，上位机还能连上来查出问题。
-    uint32_t guard = ADC_EOC_TIMEOUT_LOOPS;
-    while (!ADC_GetFlagStatus(ADC1,ADC_FLAG_EOC)){
-        if (--guard == 0u){
-            return adc_last_valid[channel & 0x0Fu];
-        }
-    }
-
-    uint16_t value = ADC_GetConversionValue(ADC1);
-    adc_last_valid[channel & 0x0Fu] = value;
-    return value;
-}
-
-//--------------------------------------------------------------------+
-// ADC读取校准值
-//--------------------------------------------------------------------+
-static uint16_t adc_read_calibrated(uint8_t channel){
-    int32_t raw_value = adc_read_raw(channel);
-    int32_t calibrated_value = raw_value + adc_calibrattion_val;
-    if(calibrated_value < 0) calibrated_value = 0;
-    if(calibrated_value > 4095) calibrated_value = 4095;
-    return (uint16_t)calibrated_value;
-}
 
 //--------------------------------------------------------------------+
 // GPIO初始化
@@ -198,8 +104,9 @@ static uint8_t gpio_read_pin(GPIO_TypeDef *GPIOx, uint16_t GPIO_Pin){
 
 //初始化输入硬件（GPIO，ADC）
 void input_init(void){
-    adc_function_init();
+    //先配数字按键，再配模拟引脚：保证 PA5/PA6/PC4/PC5 最终落在 GPIO_Mode_AIN
     button_gpio_init();
+    input_adc_dma_init();
 
     //消抖状态清零：基准态从"全松开"开始，避免上电瞬间残留脏时间戳
     btn_raw_last = 0;
@@ -209,13 +116,14 @@ void input_init(void){
     }
 }
 
+//触发一次摇杆同步采样（非阻塞）
+void input_trigger_joystick(void){
+    input_adc_dma_trigger();
+}
 
 //读取摇杆
 void input_read_joystick(JoystickData *data){
-    data -> lx = adc_read_calibrated(ADC_Channel_14);   // PC4 左摇杆X
-    data -> ly = adc_read_calibrated(ADC_Channel_15);   // PC5 左摇杆Y
-    data -> rx = adc_read_calibrated(ADC_Channel_5);    // PA5 右摇杆X
-    data -> ry = adc_read_calibrated(ADC_Channel_6);    // PA6 右摇杆Y
+    input_adc_dma_read(data);
 }
 
 //读取标准按键
