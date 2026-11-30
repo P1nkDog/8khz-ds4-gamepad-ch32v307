@@ -8,6 +8,7 @@
 
 #include "tusb.h"
 #include "usb_device.h"
+#include "usb_jit.h"
 
 //--------------------------------------------------------------------+
 // 静态配置
@@ -24,5 +25,8 @@ static const tusb_rhport_init_t s_rh_init_device = {
 
 //初始化USB设备栈
 bool usb_device_init(void){
+    //先初始化 TIM4 晚装填时基与状态，再启动 USBHS 中断，避免 ISR 早于 TIM4 就绪触发
+    usb_jit_init();
+
     return tusb_init(BOARD_TUD_RHPORT, &s_rh_init_device);
 }

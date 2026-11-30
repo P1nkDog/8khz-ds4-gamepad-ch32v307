@@ -15,6 +15,9 @@
 #include "board_api.h"
 #include "board.h"
 #include "us_timer.h"
+#include "usb_descriptors.h"
+#include "usb_jit.h"
+#include "portable/wch/ch32_usbhs_reg.h"   // USBHS 中断标志位宏（位于 TinyUSB 子模块内，仅只读引用）
 
 //--------------------------------------------------------------------+
 // 将USB中断事件转发到TinyUSB IRQ处理器
@@ -24,7 +27,19 @@
 
 __attribute__((interrupt)) void USBHS_IRQHandler(void) {
   #if CFG_TUD_WCH_USBIP_USBHS
+  const uint8_t int_flag   = USBHSD->INT_FG;
+  const uint8_t int_status = USBHSD->INT_ST;
+
   tusb_int_handler(BOARD_TUD_RHPORT, true);
+
+  // 仅在 HID 模式下监听 EP1 IN（手柄上报端点）ACK，驱动数字 PLL 晚装填；
+  // CDC 模式下 EP1 IN 为 Notify 端点，直接跳过。
+  if ((current_mode == USB_MODE_HID) &&
+      ((int_flag & USBHS_TRANSFER_FLAG) != 0u) &&
+      ((int_status & MASK_UIS_TOKEN) == USBHS_TOKEN_PID_IN) &&
+      ((int_status & MASK_UIS_ENDP) == 1u)) {
+    usb_jit_on_ep1_in_complete();
+  }
   #endif
 }
 
