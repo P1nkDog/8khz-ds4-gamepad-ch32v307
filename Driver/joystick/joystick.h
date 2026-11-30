@@ -61,6 +61,12 @@ bool joystick_calib_track_end(void);
 //取消校准（false = 本来就不在校准中）
 bool joystick_calib_cancel(void);
 
+//读取校准阶段已采样的4轴中心值（false = 尚未采样或参数为空）
+bool joystick_calib_get_sampled_center(uint16_t out[4]);
+
+//当前是否处于校准流程中（非 CALIB_IDLE）
+bool joystick_calib_is_active(void);
+
 
 
 #endif //JOYSTICK_H

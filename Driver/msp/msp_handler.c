@@ -255,6 +255,12 @@ static void msp_handle_config_set(const uint8_t *payload, uint8_t len) {
         return;
     }
 
+    // 校准进行中禁止外部直接改写摇杆校准组，防止与 calib_backup 冲突
+    if ((config_id == CONFIG_ID_JOYSTICK_CALIB) && joystick_calib_is_active()) {
+        msp_send_error(MSP_CMD_CONFIG_SET, MSP_STATUS_ERROR);
+        return;
+    }
+
     // 写入 RAM 并标记脏
     void *ram = config_get_mutable(config_id);
     memcpy(ram, data, data_len);
@@ -279,6 +285,10 @@ static void msp_handle_config_reset(const uint8_t *payload, uint8_t len) {
     }
 
     uint16_t config_id = payload[0];
+    if ((config_id == CONFIG_ID_JOYSTICK_CALIB) && joystick_calib_is_active()) {
+        msp_send_error(MSP_CMD_CONFIG_RESET, MSP_STATUS_ERROR);
+        return;
+    }
     bool ok = config_reset(config_id);
 
     if (!ok) {
@@ -359,8 +369,8 @@ static void msp_handle_calib_sample(void){
         return;
     }
 
-    const JoystickCalibConfig *calib = (const JoystickCalibConfig *)config_get(CONFIG_ID_JOYSTICK_CALIB);
-    if (calib == NULL) {
+    uint16_t center[4];
+    if (!joystick_calib_get_sampled_center(center)) {
         msp_send_error(MSP_CMD_CALIB_SAMPLE, MSP_STATUS_ERROR);
         return;
     }
@@ -368,8 +378,8 @@ static void msp_handle_calib_sample(void){
     uint8_t resp[9];
     resp[0] = 4;   //轴数量
     for(uint8_t i = 0; i < 4; i++){
-        resp[1 + i*2] = (uint8_t)(calib->calib[i].center & 0xFF);
-        resp[2 + i*2] = (uint8_t)(calib->calib[i].center >> 8);
+        resp[1 + i*2] = (uint8_t)(center[i] & 0xFF);
+        resp[2 + i*2] = (uint8_t)(center[i] >> 8);
     }
     msp_send_reply(MSP_CMD_CALIB_SAMPLE, resp, sizeof(resp));
 }
