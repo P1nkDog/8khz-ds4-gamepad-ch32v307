@@ -21,9 +21,9 @@
 
 #include <stdint.h>
 
-// 1 = 开启探针（占用 PD5/PD6/PD7/PB3 为推挽输出）；0 = 关闭（零代码开销）
+// 1 = 开启探针（占用 PD5/PD6/PD7/PB3 为推挽输出）；0 = 关闭（零代码开销，默认关闭）
 #ifndef LAT_PROBE_ENABLE
-#define LAT_PROBE_ENABLE 1
+#define LAT_PROBE_ENABLE 0
 #endif
 
 // 矩形波半周期（微秒）：取质数 10037us（~49.8Hz），与 125us/1000us USB 节拍异步，
