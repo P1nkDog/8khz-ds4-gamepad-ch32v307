@@ -55,8 +55,8 @@ typedef struct{
 #define INPUT_MASK_START     (1U << 16)   // PB14 SW4
 #define INPUT_MASK_TOUCHPAD  (1U << 17)   // PB13 SW3
 // 扩展按键 BTN1~BTN8
-//   当前仅扫描并进入按键位图，**未映射至 DS4 报告**（gamepad.c 不消费这些位）。
-//   v0.2.0 主板上部分脚位未引出，映射关系待后续硬件版本确定后再启用。
+//   v0.2.0 主板上部分脚位未引出；出厂默认映射表 buttonMapDefault 中为禁用（mask=0），
+//   但均参与 26 路按键动态重映射（组 4）与宏触发（组 5~12），可在上位机按需启用。
 #define INPUT_MASK_BTN1      (1U << 18)   // PD1
 #define INPUT_MASK_BTN2      (1U << 19)   // PD2
 #define INPUT_MASK_BTN3      (1U << 20)   // PD3

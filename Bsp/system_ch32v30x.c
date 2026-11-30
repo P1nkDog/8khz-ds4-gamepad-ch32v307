@@ -734,7 +734,7 @@ static void SetSysClockTo144_HSE(void)
        会牺牲有效位数与通道隔离度。PCLK2=72MHz 时 ADC = 72/8 = 9MHz，严格合规。
        本项目 APB2 上只挂了 GPIO/ADC/USART1（USART1 未使用），降频无功能代价。 */
     RCC->CFGR0 |= (uint32_t)RCC_PPRE2_DIV2;
-    /* PCLK1 = HCLK/2 = 72MHz（TIM2 时钟 = 72MHz，us_timer 的 1us 节拍依赖它） */
+    /* PCLK1 = HCLK/2 = 72MHz（APB1 分频≠1 时定时器时钟 ×2 = 144MHz，TIM2 按此分频产生 1us 节拍） */
     RCC->CFGR0 |= (uint32_t)RCC_PPRE1_DIV2;
 
     /*  PLL configuration: PLLCLK = HSE * 18 = 144 MHz */

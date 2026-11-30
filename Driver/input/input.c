@@ -251,7 +251,7 @@ void input_read_buttons(uint32_t *buttons){
     if(gpio_read_pin(GPIOB, GPIO_Pin_14) == 0) raw |= INPUT_MASK_START;    // SW4
     if(gpio_read_pin(GPIOB, GPIO_Pin_13) == 0) raw |= INPUT_MASK_TOUCHPAD; // SW3
 
-    // 扩展按键 BTN1~BTN8（v0.2.0 主板保留，当前扫描但未映射到 DS4 报告）
+    // 扩展按键 BTN1~BTN8（出厂默认映射禁用，支持通过组 4 动态重映射或组 5~12 宏触发）
     //   PD1~PD7 = BTN1~BTN7，PB3 = BTN8（PB3 原为 JTDO，已在 button_gpio_init()
     //   里通过 AFIO_PCFR1.SWJ_CFG = JTAGDISABLE 释放为普通 GPIO，SWD 不受影响）。
     if(gpio_read_pin(GPIOD, GPIO_Pin_1) == 0) raw |= INPUT_MASK_BTN1;

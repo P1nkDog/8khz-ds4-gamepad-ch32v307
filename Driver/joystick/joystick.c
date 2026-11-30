@@ -332,7 +332,7 @@ void joystick_process(void){
         //  "只推了一半"当成满量程输出；同时活动配置全程保持上一次的合法校准，
         //  不再出现 min==center==max 的非法中间态（见 joystick_calib_track_start）。
         //
-        //  CALIB_CENTER_SAMPLED 同样要输出中点：该状态下 center 已被新采样值覆盖，
+        //  CALIB_CENTER_SAMPLED 同样输出中点，保持校准流程中摇杆预览稳定居中。
         //  而 min/max 还是上一次校准的结果。只要新 center 落在旧 [min,max] 之外
         //  （旧校准偏差大时会发生），half_pos 变负 → 死区窗口上界低于 center →
         //  映射退化成"一侧 0..2047、另一侧恒 2048"的半量程中间态。
