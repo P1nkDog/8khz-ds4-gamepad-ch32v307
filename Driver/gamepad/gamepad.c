@@ -229,7 +229,8 @@ static void macro_update(uint32_t buttons, MacroFrame *frame){
     }
 
     //--- 2) 逐槽位扫触发（槽号小者优先；同一帧最多启动一条）
-    int8_t start_slot = -1;
+    int8_t   start_slot    = -1;
+    uint32_t stopped_block = 0U;
 
     for (uint8_t slot = 0; slot < MACRO_SLOT_COUNT; slot++) {
         const MacroSlotConfig *cfg = macro_slot_get(slot);
@@ -264,9 +265,10 @@ static void macro_update(uint32_t buttons, MacroFrame *frame){
 
         macro_fired_this_hold[slot] = true;
 
-        //TOGGLE：正在跑的这条再被触发一次 = 关闭
+        //TOGGLE：正在跑的这条再被触发一次 = 关闭（本帧仍屏蔽触发键，避免关宏瞬间漏出普通按键）
         if ((cfg->mode == (uint8_t)MACRO_MODE_TOGGLE) &&
             (macro_active_slot == (int8_t)slot)) {
+            stopped_block |= trig;
             macro_reset();
             continue;
         }
@@ -282,11 +284,11 @@ static void macro_update(uint32_t buttons, MacroFrame *frame){
     }
 
     //--- 4) 触发键屏蔽
-    //   a) 运行中的宏：无条件屏蔽自己的触发键——这条宏"占有"了这组物理键，
-    //      否则会同时输出"宏动作"和"触发键的普通功能"（TOGGLE 模式下尤其明显）；
+    //   a) 运行中的宏（含本帧刚刚被 TOGGLE 关闭的宏）：无条件屏蔽自己的触发键——这条宏"占有"了
+    //      这组物理键，否则会同时输出"宏动作"和"触发键的普通功能"（TOGGLE 模式下尤其明显）；
     //   b) 正在蓄力（已按下但还没满 hold_ms）的槽位：按 MACRO_FLAG_BLOCK_TRIGGER
     //      决定，避免"长按触发"的键在蓄力阶段先漏出一串普通按键。
-    uint32_t block = 0U;
+    uint32_t block = stopped_block;
 
     if (macro_active_slot >= 0) {
         const MacroSlotConfig *cur = macro_slot_get((uint8_t)macro_active_slot);
