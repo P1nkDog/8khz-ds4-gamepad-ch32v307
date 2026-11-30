@@ -63,6 +63,12 @@
 #define MSP_CMD_PROFILE_GET     0x1C   // 查询多配置状态与 4 套配置名称（131 字节）
 #define MSP_CMD_PROFILE_SWITCH  0x1D   // 切换激活配置槽位（请求 1 字节，响应 2 字节）
 
+//JIT 晚装填与 USB 发送诊断查询命令（只读）
+//  0x1E：空载荷请求，响应固定 28 字节小端：
+//        [enabled:1B][locked:1B][period_us:2B][margin_us:2B][last_delay_us:2B]
+//        [fire_count:4B][miss_count:4B][nak_count:4B][drop_count:4B][stall_count:4B]
+#define MSP_CMD_JIT_DIAG        0x1E   // 查询 JIT 锁相与 DS4 发送诊断快照（28 字节）
+
 //--------------------------------------------------------------------+
 // 状态码
 //--------------------------------------------------------------------+
