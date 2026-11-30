@@ -30,3 +30,16 @@ bool usb_device_init(void){
 
     return tusb_init(BOARD_TUD_RHPORT, &s_rh_init_device);
 }
+
+//--------------------------------------------------------------------+
+// TinyUSB 设备生命周期回调：总线挂起 / 卸载时主动复位 JIT 定时与锁相状态
+//--------------------------------------------------------------------+
+
+void tud_suspend_cb(bool remote_wakeup_en){
+    (void)remote_wakeup_en;
+    usb_jit_reset();
+}
+
+void tud_umount_cb(void){
+    usb_jit_reset();
+}

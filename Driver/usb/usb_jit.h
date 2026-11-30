@@ -25,7 +25,6 @@
 #define USB_JIT_8K_MARGIN_US        36u     // 8kHz 默认/下限裕量：~12.5us CPU + ~23.5us 抗 xHCI 抖动余量
 #define USB_JIT_8K_MAX_MARGIN_US    95u     // 8kHz AIMD 防 NAK 裕量上限（最差仍保留 30us 延迟，死保 8kHz 不掉档）
 #define USB_JIT_LOW_MARGIN_US       36u     // 4kHz~250Hz 晚装填裕量
-#define USB_JIT_TIM4_PSC            143u    // APB1 定时器时钟 144MHz / 144 = 1MHz（1 tick = 1us）
 
 //--------------------------------------------------------------------+
 // 诊断快照结构体（供 MSP 0x1E 与调试日志统一读取）
@@ -47,6 +46,9 @@ typedef struct {
 
 //初始化 TIM4 单脉冲时基与 TIM4_IRQn（不启动计数器；须在 tusb_init 之前调用）
 void usb_jit_init(void);
+
+//主动停用 TIM4 并复位锁相状态（USB 挂起 / 拔线 / 复位时调用，避免唤醒残留）
+void usb_jit_reset(void);
 
 //EP1 IN 完成钩子：仅在 HID 模式且 JIT 开启时更新 PLL 并启动 TIM4（USBHS ISR 内调用）
 void usb_jit_on_ep1_in_complete(void);

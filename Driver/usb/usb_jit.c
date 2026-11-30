@@ -134,9 +134,18 @@ void usb_jit_init(void)
 
     RCC_APB1PeriphClockCmd(RCC_APB1Periph_TIM4, ENABLE);
 
-    //144MHz / (PSC+1=144) = 1MHz -> 1 tick = 1us
+    //按时钟树动态计算 1MHz 预分频：TIM4 时钟 = PCLK1 × (APB1 分频≠1 时 ×2)
+    RCC_ClocksTypeDef clks;
+    RCC_GetClocksFreq(&clks);
+    uint32_t tim_clk = (clks.HCLK_Frequency == clks.PCLK1_Frequency)
+                     ? clks.PCLK1_Frequency
+                     : (clks.PCLK1_Frequency * 2u);
+    uint32_t psc = tim_clk / 1000000u;
+    if (psc == 0u)    psc = 1u;
+    if (psc > 65536u) psc = 65536u;
+
     tim_init.TIM_Period            = 99u;
-    tim_init.TIM_Prescaler         = (uint16_t)USB_JIT_TIM4_PSC;
+    tim_init.TIM_Prescaler         = (uint16_t)(psc - 1u);
     tim_init.TIM_ClockDivision     = TIM_CKD_DIV1;
     tim_init.TIM_CounterMode       = TIM_CounterMode_Up;
     tim_init.TIM_RepetitionCounter = 0;
@@ -161,6 +170,14 @@ void usb_jit_init(void)
     NVIC_Init(&nvic_init);
 }
 
+//主动停用 TIM4 并复位锁相状态（USB 挂起 / 拔线时调用，避免唤醒后 16 位时间戳回绕残留）
+void usb_jit_reset(void)
+{
+    uint32_t mstatus = jit_irq_save();
+    usb_jit_disarm_locked();
+    jit_irq_restore(mstatus);
+}
+
 //--------------------------------------------------------------------+
 // EP1 IN 完成：数字 PLL 更新相位并启动 TIM4 精确晚装填（8kHz~250Hz 通用）
 //--------------------------------------------------------------------+
@@ -178,6 +195,14 @@ void usb_jit_on_ep1_in_complete(void)
     }
 
     uint32_t period_us = config_get_poll_interval_us();
+    bool     is_hs     = (tud_speed_get() == TUSB_SPEED_HIGH);
+
+    //USB 1.1 全速总线最小 HID 轮询周期为 1ms（1000us），避免高回报率配置在全速口反复失锁
+    if (!is_hs && (period_us < 1000u))
+    {
+        period_us = 1000u;
+    }
+
     if (period_us < USB_JIT_MIN_PERIOD_US)
     {
         period_us = USB_JIT_MIN_PERIOD_US;
@@ -205,7 +230,7 @@ void usb_jit_on_ep1_in_complete(void)
     else
     {
         //8kHz AIMD 自适应防 NAK 裕量（仅高速总线 8kHz 档生效，全速口跳过防误判）
-        if ((period16 <= USB_JIT_MIN_PERIOD_US) && (tud_speed_get() == TUSB_SPEED_HIGH))
+        if ((period16 <= USB_JIT_MIN_PERIOD_US) && is_hs)
         {
             uint16_t dt = (uint16_t)(now - s_last_ack_us);
             if ((dt >= USB_JIT_8K_NAK_DT_MIN_US) && (dt <= USB_JIT_8K_NAK_DT_MAX_US))
@@ -319,9 +344,10 @@ void TIM4_IRQHandler(void) __attribute__((interrupt("WCH-Interrupt-fast")));
 
 void TIM4_IRQHandler(void)
 {
-    if (TIM_GetITStatus(TIM4, TIM_IT_Update) != RESET)
+    //直接读写寄存器保持叶子中断，配合 WCH-Interrupt-fast 零栈帧开销
+    if ((TIM4->INTFR & TIM_IT_Update) != 0u)
     {
-        TIM_ClearITPendingBit(TIM4, TIM_IT_Update);
+        TIM4->INTFR = (uint16_t)~TIM_IT_Update;
         s_pack_due = true;
         s_jit_fire_count++;
     }
