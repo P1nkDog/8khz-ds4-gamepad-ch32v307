@@ -88,17 +88,6 @@ static void button_gpio_init(void){
 }
 
 //--------------------------------------------------------------------+
-// GPIO读取
-//--------------------------------------------------------------------+
-static uint8_t gpio_read_pin(GPIO_TypeDef *GPIOx, uint16_t GPIO_Pin){
-    return GPIO_ReadInputDataBit(GPIOx,GPIO_Pin);
-}
-
-
-
-
-
-//--------------------------------------------------------------------+
 // 公共接口
 //--------------------------------------------------------------------+
 
@@ -126,93 +115,92 @@ void input_read_joystick(JoystickData *data){
     input_adc_dma_read(data);
 }
 
-//读取标准按键
-void input_read_buttons(uint32_t *buttons){
+//读取标准按键（热路径：4 端口 INDR 一次性快照 + 稀疏位消抖 + 复用外部 now_us）
+void input_read_buttons_at(uint32_t *buttons, uint32_t now_us){
 
-    uint32_t raw = 0;
+    // 4 次端口寄存器直读替代 26 次库函数调用：大幅压低耗时且同端口按键严格同步
+    const uint32_t pa = GPIOA->INDR;
+    const uint32_t pb = GPIOB->INDR;
+    const uint32_t pd = GPIOD->INDR;
+    const uint32_t pe = GPIOE->INDR;
+    uint32_t raw = 0u;
 
-    // 方向键
-    if(gpio_read_pin(GPIOE, GPIO_Pin_9)  == 0) raw |= INPUT_MASK_UP;
-    if(gpio_read_pin(GPIOE, GPIO_Pin_8)  == 0) raw |= INPUT_MASK_RIGHT;
-    if(gpio_read_pin(GPIOE, GPIO_Pin_11) == 0) raw |= INPUT_MASK_DOWN;
-    if(gpio_read_pin(GPIOE, GPIO_Pin_10) == 0) raw |= INPUT_MASK_LEFT;
+    // 方向键（低有效）
+    if ((pe & GPIO_Pin_9)  == 0u) raw |= INPUT_MASK_UP;
+    if ((pe & GPIO_Pin_8)  == 0u) raw |= INPUT_MASK_RIGHT;
+    if ((pe & GPIO_Pin_11) == 0u) raw |= INPUT_MASK_DOWN;
+    if ((pe & GPIO_Pin_10) == 0u) raw |= INPUT_MASK_LEFT;
 
-    // 面键 A/B/X/Y
-    if(gpio_read_pin(GPIOE, GPIO_Pin_13) == 0) raw |= INPUT_MASK_BTN_A;
-    if(gpio_read_pin(GPIOE, GPIO_Pin_14) == 0) raw |= INPUT_MASK_BTN_B;
-    if(gpio_read_pin(GPIOE, GPIO_Pin_15) == 0) raw |= INPUT_MASK_BTN_Y;
-    if(gpio_read_pin(GPIOB, GPIO_Pin_11) == 0) raw |= INPUT_MASK_BTN_X;
+    // 面键 A/B/X/Y（低有效）
+    if ((pe & GPIO_Pin_13) == 0u) raw |= INPUT_MASK_BTN_A;
+    if ((pe & GPIO_Pin_14) == 0u) raw |= INPUT_MASK_BTN_B;
+    if ((pe & GPIO_Pin_15) == 0u) raw |= INPUT_MASK_BTN_Y;
+    if ((pb & GPIO_Pin_11) == 0u) raw |= INPUT_MASK_BTN_X;
 
     // 肩键：L1/R1 高电平有效（内部下拉），L2/R2 低电平有效（内部上拉）
-    if(gpio_read_pin(GPIOE, GPIO_Pin_7)  == Bit_SET) raw |= INPUT_MASK_L1;
-    if(gpio_read_pin(GPIOB, GPIO_Pin_10) == Bit_SET) raw |= INPUT_MASK_R1;
-    if(gpio_read_pin(GPIOB, GPIO_Pin_0)  == 0) raw |= INPUT_MASK_L2;
-    if(gpio_read_pin(GPIOB, GPIO_Pin_1)  == 0) raw |= INPUT_MASK_R2;
+    if ((pe & GPIO_Pin_7)  != 0u) raw |= INPUT_MASK_L1;
+    if ((pb & GPIO_Pin_10) != 0u) raw |= INPUT_MASK_R1;
+    if ((pb & GPIO_Pin_0)  == 0u) raw |= INPUT_MASK_L2;
+    if ((pb & GPIO_Pin_1)  == 0u) raw |= INPUT_MASK_R2;
 
-    // 摇杆按下 L3/R3
-    if(gpio_read_pin(GPIOA, GPIO_Pin_7)  == 0) raw |= INPUT_MASK_L3;
-    if(gpio_read_pin(GPIOE, GPIO_Pin_1)  == 0) raw |= INPUT_MASK_R3;
+    // 摇杆按下 L3/R3（低有效）
+    if ((pa & GPIO_Pin_7)  == 0u) raw |= INPUT_MASK_L3;
+    if ((pe & GPIO_Pin_1)  == 0u) raw |= INPUT_MASK_R3;
 
-    // PS / Select / Start / Touchpad
-    if(gpio_read_pin(GPIOE, GPIO_Pin_12) == 0) raw |= INPUT_MASK_PS;
-    if(gpio_read_pin(GPIOB, GPIO_Pin_12) == 0) raw |= INPUT_MASK_SELECT;   // SW2
-    if(gpio_read_pin(GPIOB, GPIO_Pin_14) == 0) raw |= INPUT_MASK_START;    // SW4
-    if(gpio_read_pin(GPIOB, GPIO_Pin_13) == 0) raw |= INPUT_MASK_TOUCHPAD; // SW3
+    // PS / Select / Start / Touchpad（低有效）
+    if ((pe & GPIO_Pin_12) == 0u) raw |= INPUT_MASK_PS;
+    if ((pb & GPIO_Pin_12) == 0u) raw |= INPUT_MASK_SELECT;   // SW2
+    if ((pb & GPIO_Pin_14) == 0u) raw |= INPUT_MASK_START;    // SW4
+    if ((pb & GPIO_Pin_13) == 0u) raw |= INPUT_MASK_TOUCHPAD; // SW3
 
-    // 扩展按键 BTN1~BTN8（出厂默认映射禁用，支持通过组 4 动态重映射或组 5~12 宏触发）
-    //   PD1~PD7 = BTN1~BTN7，PB3 = BTN8（PB3 原为 JTDO，已在 button_gpio_init()
-    //   里通过 AFIO_PCFR1.SWJ_CFG = JTAGDISABLE 释放为普通 GPIO，SWD 不受影响）。
-    if(gpio_read_pin(GPIOD, GPIO_Pin_1) == 0) raw |= INPUT_MASK_BTN1;
-    if(gpio_read_pin(GPIOD, GPIO_Pin_2) == 0) raw |= INPUT_MASK_BTN2;
-    if(gpio_read_pin(GPIOD, GPIO_Pin_3) == 0) raw |= INPUT_MASK_BTN3;
-    if(gpio_read_pin(GPIOD, GPIO_Pin_4) == 0) raw |= INPUT_MASK_BTN4;
-    if(gpio_read_pin(GPIOD, GPIO_Pin_5) == 0) raw |= INPUT_MASK_BTN5;
-    if(gpio_read_pin(GPIOD, GPIO_Pin_6) == 0) raw |= INPUT_MASK_BTN6;
-    if(gpio_read_pin(GPIOD, GPIO_Pin_7) == 0) raw |= INPUT_MASK_BTN7;
-    if(gpio_read_pin(GPIOB, GPIO_Pin_3) == 0) raw |= INPUT_MASK_BTN8;
+    // 扩展按键 BTN1~BTN8（出厂默认禁用，支持通过组 4 动态重映射或组 5~12 宏触发）
+    if ((pd & GPIO_Pin_1)  == 0u) raw |= INPUT_MASK_BTN1;
+    if ((pd & GPIO_Pin_2)  == 0u) raw |= INPUT_MASK_BTN2;
+    if ((pd & GPIO_Pin_3)  == 0u) raw |= INPUT_MASK_BTN3;
+    if ((pd & GPIO_Pin_4)  == 0u) raw |= INPUT_MASK_BTN4;
+    if ((pd & GPIO_Pin_5)  == 0u) raw |= INPUT_MASK_BTN5;
+    if ((pd & GPIO_Pin_6)  == 0u) raw |= INPUT_MASK_BTN6;
+    if ((pd & GPIO_Pin_7)  == 0u) raw |= INPUT_MASK_BTN7;
+    if ((pb & GPIO_Pin_3)  == 0u) raw |= INPUT_MASK_BTN8;
 
-    //--------------------------------------------------------------------+
-    // 26 键独立时间窗口消抖（零阻塞，恒定毫秒级）
-    //--------------------------------------------------------------------+
-    //  机械触点抖动 1~5ms，8kHz 下每 125us 采一次会把抖动如实上报 8~40 次；
-    //  主机侧虽然有去抖，但菜单单次确认、格斗游戏的帧精确输入仍会受影响。
-    //  这里不再用"帧计数"，而是给每一路按键独立计时：
-    //    - 原始电平变化时只刷新该键的时间戳（不立即翻转）；
-    //    - 原始电平与稳定态不一致且持续 >= debounce_ms，才把稳定态翻过去；
-    //    - 中间毛刺（持续不足 debounce_ms）会被下一次采样重置时间戳，天然滤除；
-    //    - 每键独立，26 个键互不干扰（A 键抖不会拖慢 B 键的报告）。
-    //  debounce_ms = 0 时走直通分支：完全不做时间判断，等价于关闭消抖。
-    const GamepadSettings *settings =
-        (const GamepadSettings *)config_get(CONFIG_ID_GAMEPAD_SETTINGS);
-    uint8_t debounce_ms = (settings != NULL) ? settings->debounce_ms : 4U;
+    // 26 键独立时间窗口消抖（O(1) 读全局设置；稳态无变化位时零循环跳过）
+    uint8_t debounce_ms = g_gamepadSettings.debounce_ms;
     if (debounce_ms > CONFIG_DEBOUNCE_MAX_MS) {
-        debounce_ms = CONFIG_DEBOUNCE_MAX_MS;   //配置层已拒收，这里是运行期兜底
+        debounce_ms = CONFIG_DEBOUNCE_MAX_MS;
     }
 
     if (debounce_ms == 0U) {
-        //关闭消抖：原始电平直接作为稳定态，零延迟
         btn_stable   = raw;
         btn_raw_last = raw;
         *buttons     = btn_stable;
         return;
     }
 
-    const uint32_t debounce_us = (uint32_t)debounce_ms * 1000U;
-    const uint32_t now = micros();
+    const uint32_t diff_raw    = raw ^ btn_raw_last;
+    const uint32_t diff_stable = raw ^ btn_stable;
+    uint32_t active            = diff_raw | diff_stable;
 
-    for (uint8_t i = 0; i < INPUT_DEBOUNCE_KEY_COUNT; i++) {
-        const uint32_t mask = (1UL << i);
+    if (active != 0u) {
+        const uint32_t debounce_us = (uint32_t)debounce_ms * 1000U;
 
-        if ((raw & mask) != (btn_raw_last & mask)) {
-            //原始电平刚变化：只记录时刻，等它稳住
-            btn_change_us[i] = now;
-        } else if (((raw & mask) != (btn_stable & mask)) &&
-                   ((uint32_t)(now - btn_change_us[i]) >= debounce_us)) {
-            //电平已保持 debounce_ms 不变，且与当前稳定态不同 → 正式翻转这一位
-            btn_stable = (btn_stable & ~mask) | (raw & mask);
+        while (active != 0u) {
+            const uint8_t  i    = (uint8_t)__builtin_ctz(active);
+            const uint32_t mask = (1UL << i);
+            active &= ~mask;
+
+            if ((diff_raw & mask) != 0u) {
+                btn_change_us[i] = now_us;
+            } else if ((uint32_t)(now_us - btn_change_us[i]) >= debounce_us) {
+                btn_stable = (btn_stable & ~mask) | (raw & mask);
+            }
         }
     }
 
     btn_raw_last = raw;
     *buttons = btn_stable;
+}
+
+//读取标准按键（兼容接口）
+void input_read_buttons(uint32_t *buttons){
+    input_read_buttons_at(buttons, micros());
 }

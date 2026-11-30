@@ -133,43 +133,43 @@ void tud_hid_report_complete_cb(uint8_t instance, uint8_t const* report, uint16_
 //--------------------------------------------------------------------+
 void ds4_process(const GamepadState *state) {
 
-    PS4Report report;
-    memset(&report, 0, sizeof(PS4Report));
-    report.reportID = 0x01;
+    // 复用静态报告模板：固定字段仅初始化一次，每帧只写前 10 字节，省去 64B memset
+    static PS4Report s_report = {
+        .reportID = 0x01,
+        .miscData = { [20] = 0x1B },
+    };
 
     // 上报计数器：主机侧连续无跳号 = 一帧未丢（8kHz 的地面真值）
     static uint8_t s_report_counter = 0;
-    report.reportCounter = (uint8_t)(s_report_counter & 0x3Fu);
+    s_report.reportCounter = (uint8_t)(s_report_counter & 0x3Fu);
     s_report_counter = (uint8_t)((s_report_counter + 1u) & 0x3Fu);
 
-    report.leftStickX = state -> lx >> 4;
-    report.leftStickY = state -> ly >> 4;
-    report.rightStickX = state -> rx >> 4;
-    report.rightStickY = state -> ry >> 4;
+    s_report.leftStickX  = (uint8_t)(state->lx >> 4);
+    s_report.leftStickY  = (uint8_t)(state->ly >> 4);
+    s_report.rightStickX = (uint8_t)(state->rx >> 4);
+    s_report.rightStickY = (uint8_t)(state->ry >> 4);
 
-    report.dpad = state->dpad;
+    s_report.dpad = state->dpad;
 
-    report.buttonWest     = state->buttonWest;
-    report.buttonSouth    = state->buttonSouth;
-    report.buttonEast     = state->buttonEast;
-    report.buttonNorth    = state->buttonNorth;
-    report.buttonL1       = state->buttonL1;
-    report.buttonR1       = state->buttonR1;
-    report.buttonL2       = state->buttonL2;
-    report.buttonR2       = state->buttonR2;
-    report.buttonSelect   = state->buttonSelect;
-    report.buttonStart    = state->buttonStart;
-    report.buttonL3       = state->buttonL3;
-    report.buttonR3       = state->buttonR3;
-    report.buttonHome     = state->buttonHome;
-    report.buttonTouchpad = state->buttonTouchpad;
+    s_report.buttonWest     = state->buttonWest;
+    s_report.buttonSouth    = state->buttonSouth;
+    s_report.buttonEast     = state->buttonEast;
+    s_report.buttonNorth    = state->buttonNorth;
+    s_report.buttonL1       = state->buttonL1;
+    s_report.buttonR1       = state->buttonR1;
+    s_report.buttonL2       = state->buttonL2;
+    s_report.buttonR2       = state->buttonR2;
+    s_report.buttonSelect   = state->buttonSelect;
+    s_report.buttonStart    = state->buttonStart;
+    s_report.buttonL3       = state->buttonL3;
+    s_report.buttonR3       = state->buttonR3;
+    s_report.buttonHome     = state->buttonHome;
+    s_report.buttonTouchpad = state->buttonTouchpad;
 
-    report.leftTrigger    = state->buttonL2 ? 0xFF : 0x00;
-    report.rightTrigger   = state->buttonR2 ? 0xFF : 0x00;
+    s_report.leftTrigger    = state->buttonL2 ? 0xFF : 0x00;
+    s_report.rightTrigger   = state->buttonR2 ? 0xFF : 0x00;
 
-    report.miscData[20] = 0x1B;
-
-    ds4_send_report(&report);
+    ds4_send_report(&s_report);
 }
 
 
