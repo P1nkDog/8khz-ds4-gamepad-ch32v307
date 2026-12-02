@@ -171,7 +171,11 @@ void ds4_process(const GamepadState *state) {
     s_report.rightTrigger   = state->buttonR2 ? 0xFF : 0x00;
 
     ds4_send_report(&s_report);
+#if (LAT_PROBE_TARGET == LAT_PROBE_TARGET_BUTTON)
+    LAT_PROBE_PACK_END(s_report.buttonR3 ? 0xFFu : 0x00u);
+#else
     LAT_PROBE_PACK_END(s_report.rightStickX);
+#endif
 }
 
 

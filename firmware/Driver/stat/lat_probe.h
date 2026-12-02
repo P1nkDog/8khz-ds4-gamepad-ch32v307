@@ -26,6 +26,17 @@
 #define LAT_PROBE_ENABLE 0
 #endif
 
+// 探针监控目标一键切换：
+//   LAT_PROBE_TARGET_STICK  (0): 测右摇杆 RX（PD5 经限流电阻接 PA6 -> s_report.rightStickX）
+//   LAT_PROBE_TARGET_BUTTON (1): 测 R3 按键（PE1 低电平有效 -> s_report.buttonR3）
+//   注意：按键测试时短接 PD5 -> PE1，测试期间切勿手动按下 R3，避免 PD5 推挽高电平对地短路！
+#define LAT_PROBE_TARGET_STICK   0
+#define LAT_PROBE_TARGET_BUTTON  1
+
+#ifndef LAT_PROBE_TARGET
+#define LAT_PROBE_TARGET LAT_PROBE_TARGET_STICK
+#endif
+
 // 矩形波半周期（微秒）：取质数 10037us（~49.8Hz），与 125us/1000us USB 节拍异步，
 // 可自动扫遍帧内全部相位，测出真实的最小/平均/最大端到端延迟分布。
 #define LAT_PROBE_WAVE_HALF_PERIOD_US  10037u
