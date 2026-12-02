@@ -6,7 +6,7 @@
 高速 USB 2.0（480 Mbps）**PS4 DualShock 4 兼容手柄**固件。采用芯片原生高速口，
 HID 中断端点最小可到 `bInterval = 1`，即 **125 µs 一帧（8 kHz 回报率）**。
 
-完整方案包括：固件（本仓库）+ PCB（`PCB/v0.2.0`）+ 网页配置器。
+完整方案包括：固件（`firmware/`）+ PCB（`hardware/v0.2.0`）+ 网页配置器（`configurator/` 子模块）。
 
 配套网页配置器：[P1nkDog/ds4-gamepad-configurator](https://github.com/P1nkDog/ds4-gamepad-configurator)
 
@@ -14,7 +14,7 @@ HID 中断端点最小可到 `bInterval = 1`，即 **125 µs 一帧（8 kHz 回�
 - **硬件版本**：v0.2.0（**本文档的引脚表是唯一标准**）
 
 > ⚠️ **本文档第 2 节的引脚映射对应 v0.2.0 正式版 PCB，已上板实测确认。**
-> `Docs/` 目录下的旧文档（例如 `引脚重映射修改指南_2026-10-10.md`）仅作历史归档保留，
+> `docs/local/` 目录下的旧文档（例如 `引脚重映射修改指南_2026-10-10.md`）仅作本地历史归档保留，
 > 其引脚/极性与实际硬件**冲突**，请勿再按旧文档接线或改代码。
 
 ---
@@ -31,7 +31,7 @@ HID 中断端点最小可到 `bInterval = 1`，即 **125 µs 一帧（8 kHz 回�
 | 多配置与盲切 | 双层 A/B 扇区架构（全局硬件层 + 4 套独立配置，共 10 × 4 KB = 40 KB，`0x08036000`–`0x0803FFFF`），支持 `Share + △/□/○/×` 长按 3 秒免上位机盲切，每套配置独立可选 JIT 晚装填 |
 | MSP v1 协议 | 19 条命令：版本查询、配置读/写/保存/复位/状态、摇杆实时值、五步校准、实时输入快照（`0x1B`）、多配置查询与切换（`0x1C`/`0x1D`）、JIT 诊断查询（`0x1E`）、设备重启 |
 | 确定性发送 | 发送完全由主机令牌驱动（端点完成回调解锁），没有软件节拍循环，不存在报文撕裂 |
-| 诊断能力 | 可选的代码段耗时统计（`Driver/stat`，默认编译为空），丢帧计数可经 MSP/串口读出 |
+| 诊断能力 | 可选的代码段耗时统计（`firmware/Driver/stat`，默认编译为空），丢帧计数可经 MSP/串口读出 |
 
 ---
 
@@ -74,7 +74,7 @@ HID 中断端点最小可到 `bInterval = 1`，即 **125 µs 一帧（8 kHz 回�
 | SWCLK | PA14 | 调试口，保留可用 |
 | JTAG（JTDO/NJTRST/JTDI） | PB3 / PB4 / PA15 | 通过 `AFIO_PCFR1.SWJ_CFG = 010` **释放为普通 GPIO**，SWD 不受影响。其中 PB3 复用为 `BTN8` |
 | 模式选择 | PB12 | 上电瞬间采样一次：**低电平 = CDC 配置模式**，高电平 = DS4 HID 模式。与 Share 键共用同一引脚 |
-| 调试串口 TX | PA2 | `USART2_TX`，115200 8N1，printf 重定向（`Debug/debug.h` 中 `DEBUG = DEBUG_UART2`）。v0.2.0 主板未引出该引脚，需要看日志时自行飞线 |
+| 调试串口 TX | PA2 | `USART2_TX`，115200 8N1，printf 重定向（`firmware/Debug/debug.h` 中 `DEBUG = DEBUG_UART2`）。v0.2.0 主板未引出该引脚，需要看日志时自行飞线 |
 
 ### 2.4 摇杆（双 ADC1+ADC2 规则同步 + DMA1）
 
@@ -151,17 +151,18 @@ ADC 异常不会把主循环拖死或输出全 0 极值。
 
 | 项目 | 要求 |
 |---|---|
-| IDE（推荐） | **MounRiver Studio 2.5.0 / 3.x** —— 仓库已带 `.cproject`、`.project`、`.wvproj` 和生成好的 `obj/makefile` |
+| IDE（推荐） | **MounRiver Studio 2.5.0 / 3.x** —— 打开 **`firmware/`** 目录作为工程根目录（内含 `.cproject`、`.project`、`.wvproj`） |
 | 编译器 | `riscv-none-embed-gcc`（xPack GNU RISC-V Embedded GCC 8.2.0，MRS 自带） |
 | 架构参数 | `-march=rv32imacxw -mabi=ilp32 -Os` |
-| USB 协议栈 | TinyUSB 0.21（git 子模块 `TinyUSB/`），克隆后先执行 `git submodule update --init --recursive` |
+| Git 子模块 | TinyUSB 0.21（`firmware/TinyUSB/`）+ 网页配置器（`configurator/`），克隆后先执行 `git submodule update --init --recursive` 同时拉取两个子模块 |
 
 ### 3.2 编译
 
-工程是 MounRiver 预生成的，`obj/` 下已带 makefile：
+首次编译请在 MounRiver Studio 中打开 **`firmware/`** 目录并执行构建，MRS 会自动生成
+`firmware/obj/makefile` 并完成编译；之后也可在命令行进入 `firmware/obj/` 执行：
 
 ```bash
-cd obj
+cd firmware/obj
 make -B all          # 全量重编
 ```
 
@@ -176,10 +177,10 @@ make -B all          # 全量重编
 
 | 文件 | 内容 |
 |---|---|
-| `obj/8khz-ds4-gamepad-ch32v307.elf` | 带调试符号的 ELF，用于 SWD 下载/在线调试 |
-| `obj/8khz-ds4-gamepad-ch32v307.hex` | Intel HEX，用于 WCH-LinkUtility / MounRiver 烧录 |
-| `obj/8khz-ds4-gamepad-ch32v307.bin` | 纯二进制（27636 字节），烧到 `0x08000000` |
-| `obj/8khz-ds4-gamepad-ch32v307.map` | 链接映射表（符号 → 地址） |
+| `firmware/obj/8khz-ds4-gamepad-ch32v307.elf` | 带调试符号的 ELF，用于 SWD 下载/在线调试 |
+| `firmware/obj/8khz-ds4-gamepad-ch32v307.hex` | Intel HEX，用于 WCH-LinkUtility / MounRiver 烧录 |
+| `firmware/obj/8khz-ds4-gamepad-ch32v307.bin` | 纯二进制（27636 字节），烧到 `0x08000000` |
+| `firmware/obj/8khz-ds4-gamepad-ch32v307.map` | 链接映射表（符号 → 地址） |
 
 ### 3.4 烧录方法
 
@@ -299,7 +300,7 @@ make -B all          # 全量重编
 
 | 区域 | 地址 | 大小 | 内容 |
 |---|---|---|---|
-| 固件 | `0x08000000` – `0x08035FFF` | ≤ 216 KB | 代码 + 只读数据；链接脚本 `Link.ld` 末尾 `ASSERT` 防止镜像越界覆盖配置区 |
+| 固件 | `0x08000000` – `0x08035FFF` | ≤ 216 KB | 代码 + 只读数据；链接脚本 `firmware/Bsp/Link.ld` 末尾 `ASSERT` 防止镜像越界覆盖配置区 |
 | 全局硬件层 A / B | `0x08036000` / `0x08037000` | 2 × 4 KB | Group 1（摇杆校准）、Group 3（回报率）、Group 13（激活号/盲切开关） |
 | 配置 1 (0) A / B | `0x08038000` / `0x08039000` | 2 × 4 KB | Group 14（名称）、Group 2（设置）、Group 4（映射）、Group 5~12（8 组宏） |
 | 配置 2 (1) A / B | `0x0803A000` / `0x0803B000` | 2 × 4 KB | 同上 |
@@ -335,27 +336,30 @@ make -B all          # 全量重编
 ## 6. 目录结构
 
 ```text
-App/          主循环、TinyUSB 配置（tusb_config.h）
-Bsp/          板级初始化、中断向量（USBHS/TIM2）、时钟树、Link.ld
-Config/       配置注册表、TLV + CRC16 存储、Flash HAL
-Driver/
-  ds4/        DS4 报文组装、报告描述符、Feature 报告
-  gamepad/    按键/十字键映射到 GamepadState
-  input/      GPIO 按键扫描（含消抖）+ ADC 摇杆采样
-  joystick/   校准状态机、死区与满量程映射
-  msp/        MSP v1 状态机 + 命令分发
-  cdc/        CDC 管道，把字节喂给 MSP 解析器
-  usb/        描述符路由（HID / CDC）、USB 设备栈初始化
-  timer/      TIM2 微秒时基（micros()）
-  stat/       可选的代码段耗时统计（默认编译为空）
-Core/         RISC-V 内核支持（PFIC/NVIC 封装、CSR 读写）
-Debug/        延时函数与 printf 重定向（USART2）
-Startup/      startup_ch32v30x_D8C.S（向量表、复位入口）
-Peripheral/   WCH CH32V30x 标准外设库
-TinyUSB/      TinyUSB 0.21（git 子模块）
-obj/          编译产物（已被 git 忽略）
-Docs/         历史设计文档归档（可能过时）
-PCB/          硬件版本（v0.1.0、v0.2.0）
+firmware/             CH32V307 固件与 MounRiver Studio 工程根目录
+  App/                主循环、TinyUSB 配置（tusb_config.h）
+  Bsp/                板级初始化、中断向量（USBHS/TIM2）、时钟树、Link.ld
+  Config/             配置注册表、TLV + CRC16 存储、Flash HAL
+  Driver/
+    ds4/              DS4 报文组装、报告描述符、Feature 报告
+    gamepad/          按键/十字键映射到 GamepadState
+    input/            GPIO 按键扫描（含消抖）+ ADC 摇杆采样
+    joystick/         校准状态机、死区与满量程映射
+    msp/              MSP v1 状态机 + 命令分发
+    cdc/              CDC 管道，把字节喂给 MSP 解析器
+    usb/              描述符路由（HID / CDC）、USB 设备栈初始化、JIT 晚装填
+    timer/            TIM2 微秒时基（micros()）
+    stat/             可选的代码段耗时统计（默认编译为空）
+  Core/               RISC-V 内核支持（PFIC/NVIC 封装、CSR 读写）
+  Debug/              延时函数与 printf 重定向（USART2）
+  Startup/            startup_ch32v30x_D8C.S（向量表、复位入口）
+  Peripheral/         WCH CH32V30x 标准外设库
+  TinyUSB/            TinyUSB 0.21（git 子模块）
+  obj/                编译产物与 MRS 生成的 makefile（已被 git 忽略）
+hardware/             PCB 与硬件版本（v0.1.0、v0.2.0）
+configurator/         网页配置器（git 子模块：ds4-gamepad-configurator）
+tools/                上位机工具与测试脚本（`tools/local/` 已被 git 忽略）
+docs/                 项目文档（`docs/local/` 存放本地历史归档，已被 git 忽略）
 ```
 
 ---
@@ -375,4 +379,4 @@ PCB/          硬件版本（v0.1.0、v0.2.0）
   配置设计的灵感来源。
 
 本项目以 **GPL-3.0 许可证**发布，详见 [LICENSE](LICENSE)。
-`Peripheral/`、`Core/`、`Startup/`、`Debug/` 源自 WCH EVT 包，保留其原始版权声明。
+`firmware/Peripheral/`、`firmware/Core/`、`firmware/Startup/`、`firmware/Debug/` 源自 WCH EVT 包，保留其原始版权声明。

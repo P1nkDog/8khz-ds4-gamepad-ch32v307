@@ -1,3 +1,6 @@
 [submodule "TinyUSB"]
-	path = TinyUSB
+	path = firmware/TinyUSB
 	url = https://github.com/hathach/tinyusb.git
+[submodule "configurator"]
+	path = configurator
+	url = https://github.com/P1nkDog/ds4-gamepad-configurator.git

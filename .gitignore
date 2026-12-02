@@ -1,8 +1,9 @@
 # 编译产物
 obj/
 
-# 文档
-Docs/
+# 本地私有文档与测试脚本（不入库）
+docs/local/
+tools/local/
 
 # 工具配置
 CLAUDE.md

@@ -13,8 +13,8 @@ Web configurator: [P1nkDog/ds4-gamepad-configurator](https://github.com/P1nkDog/
 - **Hardware version**: v0.2.0 (pin map in this document is the single source of truth)
 
 > ⚠️ **The pin map below is authoritative for the v0.2.0 PCB and has been verified on real
-> hardware.** Older documents under `Docs/` (e.g. `引脚重映射修改指南_2026-10-10.md`) are kept
-> as historical archives and **contradict** this table — do not follow them.
+> hardware.** Older documents under `docs/local/` (e.g. `引脚重映射修改指南_2026-10-10.md`) are kept
+> as local historical archives and **contradict** this table — do not follow them.
 
 ---
 
@@ -30,7 +30,7 @@ Web configurator: [P1nkDog/ds4-gamepad-configurator](https://github.com/P1nkDog/
 | Multi-profile & shortcut | Dual-layer A/B Flash sectors (global hardware layer + 4 independent profiles, 10 × 4 KB = 40 KB at `0x08036000`–`0x0803FFFF`), `Share + △/□/○/×` 3 s hold blind switching, per-profile JIT late-packing toggle |
 | MSP v1 protocol | 19 commands: version query, config get/set/save/reset/status, live stick values, 5-step stick calibration, live input snapshot (`0x1B`), profile overview/switch (`0x1C`/`0x1D`), JIT diagnostics (`0x1E`), device reboot |
 | Deterministic send path | Report transmission is host-token driven (endpoint-completion callback), no software pacing loop, no frame tearing |
-| Diagnostics | Optional block-time profiler (`Driver/stat`) printing over the debug UART; drop-frame counter readable via MSP/log |
+| Diagnostics | Optional block-time profiler (`firmware/Driver/stat`) printing over the debug UART; drop-frame counter readable via MSP/log |
 
 ---
 
@@ -68,7 +68,7 @@ Web configurator: [P1nkDog/ds4-gamepad-configurator](https://github.com/P1nkDog/
 | SWCLK | PA14 | Debug, kept alive |
 | JTAG (JTDO/NJTRST/JTDI) | PB3 / PB4 / PA15 | **Released** to plain GPIO via `AFIO_PCFR1.SWJ_CFG = 010`; SWD unaffected. PB3 is reused as `BTN8` |
 | Mode select | PB12 | Sampled once at boot: **low = CDC config mode**, high = DS4 HID mode. Same pin as the Share button |
-| Debug UART TX | PA2 | `USART2_TX`, 115200 8N1, printf retarget (`Debug/debug.h`, `DEBUG = DEBUG_UART2`). Not broken out on the v0.2.0 board — wire it manually if you need logs |
+| Debug UART TX | PA2 | `USART2_TX`, 115200 8N1, printf retarget (`firmware/Debug/debug.h`, `DEBUG = DEBUG_UART2`). Not broken out on the v0.2.0 board — wire it manually if you need logs |
 
 ### 2.4 Analog sticks (Dual ADC1+ADC2 simultaneous + DMA1)
 
@@ -144,17 +144,19 @@ remapping (Group 4) or macro triggers (Groups 5–12).
 
 | Item | Requirement |
 |---|---|
-| IDE (recommended) | **MounRiver Studio 2.5.0 / 3.x** — the project ships `.cproject`, `.project`, `.wvproj` and a ready `obj/makefile` |
+| IDE (recommended) | **MounRiver Studio 2.5.0 / 3.x** — open **`firmware/`** as the project root (contains `.cproject`, `.project`, `.wvproj`) |
 | Compiler | `riscv-none-embed-gcc` (xPack GNU RISC-V Embedded GCC 8.2.0, bundled with MRS) |
 | Arch flags | `-march=rv32imacxw -mabi=ilp32 -Os` |
-| USB stack | TinyUSB 0.21 (git submodule at `TinyUSB/`) — run `git submodule update --init --recursive` after cloning |
+| Submodules | TinyUSB 0.21 (`firmware/TinyUSB/`) + Web Configurator (`configurator/`) — run `git submodule update --init --recursive` after cloning to pull both submodules |
 
 ### 3.2 Build
 
-The MounRiver project is pre-generated; the makefile lives in `obj/`:
+Open **`firmware/`** in MounRiver Studio and run a build first — MRS will automatically generate
+`firmware/obj/makefile` and compile the firmware. After that, you can also rebuild from the
+command line inside `firmware/obj/`:
 
 ```bash
-cd obj
+cd firmware/obj
 make -B all          # full rebuild
 ```
 
@@ -169,10 +171,10 @@ Expected output (firmware 0.1.0 / hardware v0.2.0):
 
 | File | Contents |
 |---|---|
-| `obj/8khz-ds4-gamepad-ch32v307.elf` | ELF with debug symbols, for SWD download / debugging |
-| `obj/8khz-ds4-gamepad-ch32v307.hex` | Intel HEX, for WCH-LinkUtility / MounRiver flash tool |
-| `obj/8khz-ds4-gamepad-ch32v307.bin` | Raw binary (27636 bytes), flash at `0x08000000` |
-| `obj/8khz-ds4-gamepad-ch32v307.map` | Linker map (symbol → address) |
+| `firmware/obj/8khz-ds4-gamepad-ch32v307.elf` | ELF with debug symbols, for SWD download / debugging |
+| `firmware/obj/8khz-ds4-gamepad-ch32v307.hex` | Intel HEX, for WCH-LinkUtility / MounRiver flash tool |
+| `firmware/obj/8khz-ds4-gamepad-ch32v307.bin` | Raw binary (27636 bytes), flash at `0x08000000` |
+| `firmware/obj/8khz-ds4-gamepad-ch32v307.map` | Linker map (symbol → address) |
 
 ### 3.4 Flashing
 
@@ -300,7 +302,7 @@ Notes for real-world 8 kHz:
 
 | Region | Address | Size | Contents |
 |---|---|---|---|
-| Firmware | `0x08000000` – `0x08035FFF` | ≤ 216 KB | Code + rodata; a linker `ASSERT` in `Link.ld` fails the build if the image ever reaches the config area |
+| Firmware | `0x08000000` – `0x08035FFF` | ≤ 216 KB | Code + rodata; a linker `ASSERT` in `firmware/Bsp/Link.ld` fails the build if the image ever reaches the config area |
 | Global layer A / B | `0x08036000` / `0x08037000` | 2 × 4 KB | Group 1 (`joystick_calib`), Group 3 (`polling_rate`), Group 13 (`system_global`) |
 | Profile 1 (0) A / B | `0x08038000` / `0x08039000` | 2 × 4 KB | Group 14 (`profile_meta`), Group 2 (`gamepad_settings`), Group 4 (`button_map`), Groups 5–12 (8 macros) |
 | Profile 2 (1) A / B | `0x0803A000` / `0x0803B000` | 2 × 4 KB | Same layout |
@@ -339,27 +341,30 @@ auth (7 B). `0xF1` (signature nonce) is STALLed on purpose — no real authentic
 ## 6. Directory structure
 
 ```text
-App/          main loop, TinyUSB configuration (tusb_config.h)
-Bsp/          board init, IRQ vectors (USBHS/TIM2), clock tree, Link.ld
-Config/       config registry, TLV + CRC16 storage, Flash HAL
-Driver/
-  ds4/        DS4 report packing, report descriptor, feature reports
-  gamepad/    button/d-pad mapping into GamepadState
-  input/      GPIO button scan (with debounce) + ADC stick sampling
-  joystick/   calibration state machine, deadzone / full-scale mapping
-  msp/        MSP v1 state machine + command dispatch
-  cdc/        CDC pipe, feeds bytes into the MSP parser
-  usb/        descriptor routing (HID vs CDC), device stack init
-  timer/      TIM2 microsecond timebase (micros())
-  stat/       optional block-time profiler (compiled out by default)
-Core/         RISC-V core support (PFIC/NVIC helpers, CSR accessors)
-Debug/        delay routines and printf retarget (USART2)
-Startup/      startup_ch32v30x_D8C.S (interrupt vector table, reset handler)
-Peripheral/   WCH CH32V30x standard peripheral library
-TinyUSB/      TinyUSB 0.21 (git submodule)
-obj/          build output (git-ignored)
-Docs/         archived design notes — historical, may be outdated
-PCB/          hardware releases (v0.1.0, v0.2.0)
+firmware/             CH32V307 firmware & MounRiver Studio project root
+  App/                main loop, TinyUSB configuration (tusb_config.h)
+  Bsp/                board init, IRQ vectors (USBHS/TIM2), clock tree, Link.ld
+  Config/             config registry, TLV + CRC16 storage, Flash HAL
+  Driver/
+    ds4/              DS4 report packing, report descriptor, feature reports
+    gamepad/          button/d-pad mapping into GamepadState
+    input/            GPIO button scan (with debounce) + ADC stick sampling
+    joystick/         calibration state machine, deadzone / full-scale mapping
+    msp/              MSP v1 state machine + command dispatch
+    cdc/              CDC pipe, feeds bytes into the MSP parser
+    usb/              descriptor routing (HID vs CDC), device stack init, JIT late-packing
+    timer/            TIM2 microsecond timebase (micros())
+    stat/             optional block-time profiler (compiled out by default)
+  Core/               RISC-V core support (PFIC/NVIC helpers, CSR accessors)
+  Debug/              delay routines and printf retarget (USART2)
+  Startup/            startup_ch32v30x_D8C.S (interrupt vector table, reset handler)
+  Peripheral/         WCH CH32V30x standard peripheral library
+  TinyUSB/            TinyUSB 0.21 (git submodule)
+  obj/                build output & MRS-generated makefile (git-ignored)
+hardware/             PCB & hardware releases (v0.1.0, v0.2.0)
+configurator/         Web configurator (git submodule: ds4-gamepad-configurator)
+tools/                host utilities & test scripts (`tools/local/` is git-ignored)
+docs/                 project documentation (`docs/local/` holds local archives, git-ignored)
 ```
 
 ---
@@ -382,5 +387,5 @@ This firmware stands on the shoulders of these open projects:
   (TLV + validation callback) configuration design.
 
 Released under the **GPL-3.0 License** — see [LICENSE](LICENSE).
-`Peripheral/`, `Core/`, `Startup/` and `Debug/` are derived from WCH's EVT packages and keep their
+`firmware/Peripheral/`, `firmware/Core/`, `firmware/Startup/` and `firmware/Debug/` are derived from WCH's EVT packages and keep their
 original copyright headers.
