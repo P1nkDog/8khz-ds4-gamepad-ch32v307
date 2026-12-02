@@ -53,11 +53,8 @@ void usb_jit_reset(void);
 //EP1 IN 完成钩子：仅在 HID 模式且 JIT 开启时更新 PLL 并启动 TIM4（USBHS ISR 内调用）
 void usb_jit_on_ep1_in_complete(void);
 
-//主循环门控：JIT 关闭或未锁相时直通，锁相后仅在 TIM4 到期时为真
-bool usb_jit_is_due(void);
-
-//消费到期标志（主循环在真正抓样组包前调用）
-void usb_jit_consume_due(void);
+//主循环原子门控与消费：JIT 关闭或未锁相时直通，锁相后仅在 TIM4 到期时原子清零标志并返回 true
+bool usb_jit_try_consume_due(void);
 
 //原子读取诊断快照
 void usb_jit_get_diag(UsbJitDiag *out);

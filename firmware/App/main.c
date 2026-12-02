@@ -64,8 +64,7 @@ int main(void)
             LAT_PROBE_TICK();
             // 上报节奏完全由 USB 令牌驱动（bInterval 决定），软件不做节拍；
             // 未挂载时不能组帧；JIT 开启时由 TIM4 晚装填门控，关闭时直通（兼容模式）
-            if (tud_mounted() && ds4_ready_to_send() && usb_jit_is_due()) {
-                usb_jit_consume_due();
+            if (tud_mounted() && ds4_ready_to_send() && usb_jit_try_consume_due()) {
                 LAT_PROBE_PACK_BEGIN();
                 PERF_STAT_BEGIN();
                 gamepad_process();

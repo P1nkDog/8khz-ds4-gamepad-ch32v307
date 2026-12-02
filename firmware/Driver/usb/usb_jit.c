@@ -24,11 +24,12 @@
 #define USB_JIT_WATCHDOG_EXTRA_US   2000u
 
 //8kHz AIMD 自适应防 NAK 裕量参数：
-//  - 相邻 ACK 间隔落入 [180, 300]us（约 2 个微帧 = 250us）判为疑似单微帧 NAK；
+//  - 相邻 ACK 间隔落入 [180, 600]us（覆盖连续 1~3 个微帧 NAK）判为疑似 NAK；
+//  - 仅正常单微帧间隔（dt < 180us）允许累计干净帧，超大间隔（dt > 600us）与晚到补帧均清零干净计数；
 //  - 1 秒（8000 帧）窗口内累计 >= 3 次触发快退 +8us（过滤 Windows 偶发单次跳帧）；
 //  - 连续 10 秒（80000 帧）0 次异常且高于默认 36us 时慢进 -2us 试探收紧。
 #define USB_JIT_8K_NAK_DT_MIN_US    180u
-#define USB_JIT_8K_NAK_DT_MAX_US    300u
+#define USB_JIT_8K_NAK_DT_MAX_US    600u
 #define USB_JIT_8K_NAK_WIN_FRAMES   8000u
 #define USB_JIT_8K_NAK_THRESHOLD    3u
 #define USB_JIT_8K_MARGIN_STEP_UP   8u
@@ -162,10 +163,11 @@ void usb_jit_init(void)
     TIM4->CNT = 0u;
     TIM_Cmd(TIM4, DISABLE);
 
-    //抢占优先级 1：低于 USBHS(0)，高于主循环
+    //抢占优先级 0（与 USBHS_IRQn 复位默认抢占优先级 0 同级，禁止相互嵌套抢占）；
+    //子优先级 1（低于 USBHS 子优先级 0），两者同时挂起时仍由 USBHS 优先响应
     nvic_init.NVIC_IRQChannel                   = TIM4_IRQn;
-    nvic_init.NVIC_IRQChannelPreemptionPriority = 1;
-    nvic_init.NVIC_IRQChannelSubPriority        = 0;
+    nvic_init.NVIC_IRQChannelPreemptionPriority = 0;
+    nvic_init.NVIC_IRQChannelSubPriority        = 1;
     nvic_init.NVIC_IRQChannelCmd                = ENABLE;
     NVIC_Init(&nvic_init);
 }
@@ -235,6 +237,7 @@ void usb_jit_on_ep1_in_complete(void)
             uint16_t dt = (uint16_t)(now - s_last_ack_us);
             if ((dt >= USB_JIT_8K_NAK_DT_MIN_US) && (dt <= USB_JIT_8K_NAK_DT_MAX_US))
             {
+                //疑似单/多微帧 NAK（180~600us，覆盖连续 1~3 个微帧）
                 s_8k_nak_total++;
                 s_8k_clean_frames = 0u;
                 if (++s_8k_win_naks >= USB_JIT_8K_NAK_THRESHOLD)
@@ -250,16 +253,25 @@ void usb_jit_on_ep1_in_complete(void)
                     }
                 }
             }
-            else if (s_8k_margin_us > USB_JIT_8K_MARGIN_US)
+            else if (dt < USB_JIT_8K_NAK_DT_MIN_US)
             {
-                if (++s_8k_clean_frames >= USB_JIT_8K_CLEAN_FRAMES)
+                //正常单微帧干净帧：仅此分支允许推进慢进收紧
+                if (s_8k_margin_us > USB_JIT_8K_MARGIN_US)
                 {
-                    s_8k_clean_frames = 0u;
-                    uint16_t next_m = (uint16_t)(s_8k_margin_us - USB_JIT_8K_MARGIN_STEP_DOWN);
-                    s_8k_margin_us = (next_m < USB_JIT_8K_MARGIN_US)
-                                   ? USB_JIT_8K_MARGIN_US
-                                   : next_m;
+                    if (++s_8k_clean_frames >= USB_JIT_8K_CLEAN_FRAMES)
+                    {
+                        s_8k_clean_frames = 0u;
+                        uint16_t next_m = (uint16_t)(s_8k_margin_us - USB_JIT_8K_MARGIN_STEP_DOWN);
+                        s_8k_margin_us = (next_m < USB_JIT_8K_MARGIN_US)
+                                       ? USB_JIT_8K_MARGIN_US
+                                       : next_m;
+                    }
                 }
+            }
+            else
+            {
+                //异常超大间隔（dt > 600us，如主机短暂卡顿/恢复）：既不误记 NAK，也不推进收紧
+                s_8k_clean_frames = 0u;
             }
 
             if (++s_8k_win_frames >= USB_JIT_8K_NAK_WIN_FRAMES)
@@ -323,10 +335,11 @@ void usb_jit_on_ep1_in_complete(void)
 
     if (delay <= 2)
     {
-        //本次 ACK 极度晚到，已越过理想装填点：立即放行主循环补帧
+        //本次 ACK 极度晚到，已越过理想装填点：立即放行主循环补帧，并清零干净帧计数防止反向收紧
         TIM_Cmd(TIM4, DISABLE);
-        s_last_delay_us = 0u;
-        s_pack_due      = true;
+        s_last_delay_us   = 0u;
+        s_pack_due        = true;
+        s_8k_clean_frames = 0u;
         s_jit_late_miss_count++;
     }
     else
@@ -348,8 +361,12 @@ void TIM4_IRQHandler(void)
     if ((TIM4->INTFR & TIM_IT_Update) != 0u)
     {
         TIM4->INTFR = (uint16_t)~TIM_IT_Update;
-        s_pack_due = true;
-        s_jit_fire_count++;
+        //单脉冲模式下硬件溢出自动清 CEN；二次确认计数器处于停止态才置位，杜绝重装竞态
+        if ((TIM4->CTLR1 & TIM_CEN) == 0u)
+        {
+            s_pack_due = true;
+            s_jit_fire_count++;
+        }
     }
 }
 
@@ -357,8 +374,8 @@ void TIM4_IRQHandler(void)
 // 主循环接口
 //--------------------------------------------------------------------+
 
-//主循环门控：JIT 关闭或未锁相时直通，锁相后仅在 TIM4 到期时为真
-bool usb_jit_is_due(void)
+//主循环原子门控与消费：JIT 关闭或未锁相时直通，锁相后仅在 TIM4 到期时原子清零并返回 true
+bool usb_jit_try_consume_due(void)
 {
     //兼容模式（JIT 关闭）：若刚从开启 JIT 的槽位盲切过来，立即停用 TIM4 并清状态
     if (!config_is_jit_enabled())
@@ -379,7 +396,15 @@ bool usb_jit_is_due(void)
 
     if (s_pack_due)
     {
-        return true;
+        uint32_t mstatus = jit_irq_save();
+        if (s_pack_due)
+        {
+            s_pack_due = false;
+            jit_irq_restore(mstatus);
+            return true;
+        }
+        jit_irq_restore(mstatus);
+        return false;
     }
 
     //退锁看门狗（短临界区保护，防止与 USBHS_IRQHandler 刚锁相并发冲突）
@@ -390,7 +415,8 @@ bool usb_jit_is_due(void)
             ((uint16_t)((uint16_t)TIM2->CNT - s_last_ack_us) >
              (uint16_t)(s_locked_period_us + USB_JIT_WATCHDOG_EXTRA_US)))
         {
-            s_locked = false;
+            s_locked   = false;
+            s_pack_due = false;
             jit_irq_restore(mstatus);
             return true;
         }
@@ -398,12 +424,6 @@ bool usb_jit_is_due(void)
     }
 
     return false;
-}
-
-//消费到期标志
-void usb_jit_consume_due(void)
-{
-    s_pack_due = false;
 }
 
 //--------------------------------------------------------------------+
