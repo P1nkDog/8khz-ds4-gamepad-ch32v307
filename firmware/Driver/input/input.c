@@ -14,19 +14,20 @@
 #include "lat_probe.h"
 
 //--------------------------------------------------------------------+
-// 按键消抖状态（26 键独立时间窗口）
-//  每键记录"原始电平最后一次变化"的 micros() 时间戳：
-//  原始电平与稳定态不一致、且已持续 >= debounce_ms 才翻转，
-//  稳定窗是与轮询率无关的恒定毫秒数。
+// 按键消抖状态（26 键独立 1A 双边沿急切锁定窗）
+//  每键采用对称急切消抖（Symmetric Eager Debounce）：
+//  未锁定状态下，按下或松开边沿在第 1 帧立即翻转 btn_stable 并开启
+//  debounce_ms 锁定窗屏蔽触点回弹；窗口到期后同帧同步真实电平，
+//  消除机械开关按下/松开硬延迟且避免极短点按粘连。
 //
-//  时间比较一律用 uint32_t 无符号减法 (now - change_us)：micros() 的 32-bit
+//  时间比较一律用 uint32_t 无符号减法 (now - lock_us)：micros() 的 32-bit
 //  计数器约 71.5 分钟回绕一次，无符号减法在回绕点依然给出正确的"经过时长"。
 //--------------------------------------------------------------------+
 #define INPUT_DEBOUNCE_KEY_COUNT 26U   // Bit0~17 标准键 + Bit18~25 扩展键
 
-static uint32_t btn_raw_last;                              // 上一次采样的原始位图
-static uint32_t btn_stable;                                // 已通过消抖的稳定位图
-static uint32_t btn_change_us[INPUT_DEBOUNCE_KEY_COUNT];    // 每键原始电平最后变化时刻
+static uint32_t btn_stable;                                 // 已通过消抖的稳定位图
+static uint32_t btn_locked;                                 // 每键锁定窗激活位图（bit i = 1 表示锁定中）
+static uint32_t btn_lock_us[INPUT_DEBOUNCE_KEY_COUNT];      // 每键进入锁定窗的 micros() 起始时刻
 
 //--------------------------------------------------------------------+
 // ADC（已迁移到双 ADC + DMA 单次同步触发模块 input_adc_dma.c）
@@ -98,11 +99,11 @@ void input_init(void){
     button_gpio_init();
     input_adc_dma_init();
 
-    //消抖状态清零：基准态从"全松开"开始，避免上电瞬间残留脏时间戳
-    btn_raw_last = 0;
-    btn_stable   = 0;
+    //消抖状态清零：基准态从"全松开、全未锁定"开始，避免上电瞬间残留脏时间戳
+    btn_stable = 0u;
+    btn_locked = 0u;
     for (uint8_t i = 0; i < INPUT_DEBOUNCE_KEY_COUNT; i++) {
-        btn_change_us[i] = 0;
+        btn_lock_us[i] = 0u;
     }
 }
 
@@ -166,40 +167,47 @@ void input_read_buttons_at(uint32_t *buttons, uint32_t now_us){
     if ((pb & GPIO_Pin_3)  == 0u) raw |= INPUT_MASK_BTN8;
 #endif
 
-    // 26 键独立时间窗口消抖（O(1) 读全局设置；稳态无变化位时零循环跳过）
+    // 26 键独立 1A 双边沿急切锁定窗消抖（O(1) 读全局设置；稳态无变化且无锁定时零循环跳过）
     uint8_t debounce_ms = g_gamepadSettings.debounce_ms;
     if (debounce_ms > CONFIG_DEBOUNCE_MAX_MS) {
         debounce_ms = CONFIG_DEBOUNCE_MAX_MS;
     }
 
     if (debounce_ms == 0U) {
-        btn_stable   = raw;
-        btn_raw_last = raw;
-        *buttons     = btn_stable;
+        btn_stable = raw;
+        btn_locked = 0u;
+        *buttons   = btn_stable;
         return;
     }
 
-    const uint32_t diff_raw    = raw ^ btn_raw_last;
-    const uint32_t diff_stable = raw ^ btn_stable;
-    uint32_t active            = diff_raw | diff_stable;
+    const uint32_t debounce_us = (uint32_t)debounce_ms * 1000U;
 
-    if (active != 0u) {
-        const uint32_t debounce_us = (uint32_t)debounce_ms * 1000U;
-
-        while (active != 0u) {
-            const uint8_t  i    = (uint8_t)__builtin_ctz(active);
+    // 阶段 1：解除已到期的防回弹锁定窗
+    if (btn_locked != 0u) {
+        uint32_t locked = btn_locked;
+        while (locked != 0u) {
+            const uint8_t  i    = (uint8_t)__builtin_ctz(locked);
             const uint32_t mask = (1UL << i);
-            active &= ~mask;
+            locked &= ~mask;
 
-            if ((diff_raw & mask) != 0u) {
-                btn_change_us[i] = now_us;
-            } else if ((uint32_t)(now_us - btn_change_us[i]) >= debounce_us) {
-                btn_stable = (btn_stable & ~mask) | (raw & mask);
+            if ((uint32_t)(now_us - btn_lock_us[i]) >= debounce_us) {
+                btn_locked &= ~mask;
             }
         }
     }
 
-    btn_raw_last = raw;
+    // 阶段 2：急切响应所有未锁定键的边沿变化（按下/松开均第 1 帧立即生效并开启锁定窗）
+    uint32_t changed = (raw ^ btn_stable) & ~btn_locked;
+    while (changed != 0u) {
+        const uint8_t  i    = (uint8_t)__builtin_ctz(changed);
+        const uint32_t mask = (1UL << i);
+        changed &= ~mask;
+
+        btn_stable    ^= mask;
+        btn_locked    |= mask;
+        btn_lock_us[i] = now_us;
+    }
+
     *buttons = btn_stable;
 }
 
