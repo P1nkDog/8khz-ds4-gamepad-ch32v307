@@ -13,6 +13,7 @@
 #include "tusb.h"
 #include "ds4_descriptors.h"
 #include "ds4_driver.h"
+#include "usb_descriptors.h"
 #include "us_timer.h"
 #include "config.h"
 #include "lat_probe.h"
@@ -309,8 +310,17 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id,
     if (report_type == HID_REPORT_TYPE_OUTPUT) {
         // Report ID 5: LED/震动数据，忽略
     } else if (report_type == HID_REPORT_TYPE_FEATURE) {
-        if (report_id == PS4_SET_AUTH_PAYLOAD) {
-            // 0xF0: 认证负载，忽略
+        if (report_id == PS4_SET_AUTH_PAYLOAD && buffer != NULL) {
+            // 0xF0: 复用已有 Vendor Feature Report 接收网页一键软切 CDC 魔术指令 "P1NKCDC!"
+            // 双重兼容 TinyUSB 已剥离 report_id（buffer[0..7]）与未剥离（buffer[0]==0xF0）两种偏移
+            static const uint8_t k_cdc_magic[8] = {
+                'P', '1', 'N', 'K', 'C', 'D', 'C', '!'
+            };
+            if ((bufsize >= 8u && memcmp(buffer, k_cdc_magic, 8u) == 0) ||
+                (bufsize >= 9u && buffer[0] == PS4_SET_AUTH_PAYLOAD &&
+                 memcmp(buffer + 1, k_cdc_magic, 8u) == 0)) {
+                usb_request_reboot_to_cdc();
+            }
         }
     }
 }

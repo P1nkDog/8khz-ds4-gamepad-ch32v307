@@ -61,6 +61,7 @@ int main(void)
         tud_task();
 
         if (current_mode == USB_MODE_HID) {
+            usb_check_pending_reboot();
             LAT_PROBE_TICK();
             // 上报节奏完全由 USB 令牌驱动（bInterval 决定），软件不做节拍；
             // 未挂载时不能组帧；JIT 开启时由 TIM4 晚装填门控，关闭时直通（兼容模式）

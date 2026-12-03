@@ -30,5 +30,11 @@ extern UsbMode current_mode;
 //初始化
 void usb_desc_init(void);
 
+//请求延迟软重启进入 CDC 配置模式（写入 BKP 一次性标志，不在 SET_REPORT 回调内直接复位）
+void usb_request_reboot_to_cdc(void);
+
+//主循环轮询延迟复位（常态仅 1 次 bool 判断，20ms 后写 BKP 魔术字并执行 NVIC_SystemReset）
+void usb_check_pending_reboot(void);
+
 
 #endif //USB_DESCRIPTORS_H

@@ -6,6 +6,7 @@
 * Description        : USB描述符路由层，根据模式返回HID或CDC描述符
 *********************************************************************************/
 
+#include <stdbool.h>
 #include <string.h>
 #include "tusb.h"
 #include "debug.h"
@@ -13,7 +14,40 @@
 #include "ds4_descriptors.h"
 #include "cdc_descriptors.h"
 #include "config.h"
+#include "us_timer.h"
 #include "ch32v30x.h"
+
+//--------------------------------------------------------------------+
+// BKP 一次性软切 CDC 魔术字与延迟复位状态
+//--------------------------------------------------------------------+
+#define USB_BOOT_CDC_MAGIC_1     0x5A5Au
+#define USB_BOOT_CDC_MAGIC_2     0xCDC0u
+#define USB_CDC_REBOOT_DELAY_US  20000u   // 20ms：确保 EP0 控制传输状态阶段完整结束
+
+static bool     s_cdc_reboot_pending = false;
+static uint32_t s_cdc_reboot_req_us  = 0u;
+
+static void usb_bkp_enable_access(void) {
+    RCC_APB1PeriphClockCmd(RCC_APB1Periph_PWR | RCC_APB1Periph_BKP, ENABLE);
+    PWR->CTLR |= PWR_CTLR_DBP;
+}
+
+void usb_request_reboot_to_cdc(void) {
+    if (!s_cdc_reboot_pending) {
+        s_cdc_reboot_pending = true;
+        s_cdc_reboot_req_us  = micros();
+    }
+}
+
+void usb_check_pending_reboot(void) {
+    if (!s_cdc_reboot_pending) return;
+    if ((uint32_t)(micros() - s_cdc_reboot_req_us) < USB_CDC_REBOOT_DELAY_US) return;
+
+    usb_bkp_enable_access();
+    BKP->DATAR1 = USB_BOOT_CDC_MAGIC_1;
+    BKP->DATAR2 = USB_BOOT_CDC_MAGIC_2;
+    NVIC_SystemReset();
+}
 
 //--------------------------------------------------------------------+
 // 全局模式变量
@@ -42,8 +76,17 @@ void usb_desc_init(void) {
     // 等待上拉电阻将引脚拉高（烧录后引脚浮空，需要时间稳定）
     Delay_Ms(10);
 
-    // 读取按键状态：低电平 = 按下 = CDC 模式
-    if (GPIO_ReadInputDataBit(GPIOB, GPIO_Pin_12) == Bit_RESET) {
+    // 检查 BKP 一次性软切 CDC 标志：命中则立即清零，确保下次重启自动回 HID
+    usb_bkp_enable_access();
+    bool bkp_cdc = (BKP->DATAR1 == USB_BOOT_CDC_MAGIC_1) &&
+                   (BKP->DATAR2 == USB_BOOT_CDC_MAGIC_2);
+    if (bkp_cdc) {
+        BKP->DATAR1 = 0u;
+        BKP->DATAR2 = 0u;
+    }
+
+    // 读取按键状态：低电平 = 按下 = CDC 模式；或命中 BKP 一次性软切标志
+    if ((GPIO_ReadInputDataBit(GPIOB, GPIO_Pin_12) == Bit_RESET) || bkp_cdc) {
         current_mode = USB_MODE_CDC;
     } else {
         current_mode = USB_MODE_HID;
