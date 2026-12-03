@@ -191,6 +191,13 @@ static void msp_handle_reboot(const uint8_t *payload, uint8_t len) {
         Delay_Ms(1);
     }
 
+    // 软件 FIFO 排空仅代表数据已搬入 EP2 IN 硬件缓冲，尚未保证被主机 IN 令牌取走；
+    // 额外给 30ms 让 USBHS 完成 Bulk IN 传输及主机 usbser.sys 上报浏览器，再触发复位。
+    for (uint16_t flush_ms = 0u; flush_ms < 30u; flush_ms++) {
+        tud_task();
+        Delay_Ms(1);
+    }
+
     // 系统复位
     NVIC_SystemReset();
 }
