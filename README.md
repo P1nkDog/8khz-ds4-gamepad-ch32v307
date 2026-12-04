@@ -9,7 +9,7 @@ chip's High-Speed USB 2.0 port (480 Mbps), so the HID interrupt endpoint can run
 
 Web configurator: [P1nkDog/ds4-gamepad-configurator](https://github.com/P1nkDog/ds4-gamepad-configurator)
 
-- **Firmware version**: 0.1.0 (reported over MSP)
+- **Firmware version**: 0.2.0 (reported over MSP)
 - **Hardware version**: v0.2.0 (pin map in this document is the single source of truth)
 
 > ⚠️ **The pin map below is authoritative for the v0.2.0 PCB and has been verified on real
@@ -160,7 +160,7 @@ cd firmware/obj
 make -B all          # full rebuild
 ```
 
-Expected output (firmware 0.1.0 / hardware v0.2.0):
+Expected output (firmware 0.2.0 / hardware v0.2.0):
 
 ```text
    text    data     bss     dec     hex  filename
@@ -222,9 +222,9 @@ reply   : '$' 'M' '>' <size:1> <cmd:1> <payload:size> <crc:1>
 
 | Code | Command | Payload → reply |
 |---|---|---|
-| `0x01` | MSP_API_VERSION | — → `[major, minor]` = `[0, 1]` |
+| `0x01` | MSP_API_VERSION | — → `[major, minor]` = `[0, 2]` |
 | `0x02` | MSP_FC_VARIANT | — → ASCII `"P1NKD-DS4"` |
-| `0x03` | MSP_FC_VERSION | — → `[0, 1, 0]` |
+| `0x03` | MSP_FC_VERSION | — → `[0, 2, 0]` |
 | `0x04` | MSP_REBOOT | `['R']` → `[status]`, then the device resets |
 | `0x10` | MSP_CONFIG_GET | `[id]` → `[id, version, data…]` |
 | `0x11` | MSP_CONFIG_SET | `[id, data…]` → `[id, status]` (RAM only, not yet in Flash) |

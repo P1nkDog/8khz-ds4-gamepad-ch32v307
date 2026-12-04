@@ -10,7 +10,7 @@ HID 中断端点最小可到 `bInterval = 1`，即 **125 µs 一帧（8 kHz 回�
 
 配套网页配置器：[P1nkDog/ds4-gamepad-configurator](https://github.com/P1nkDog/ds4-gamepad-configurator)
 
-- **固件版本**：0.1.0（可通过 MSP 命令查询）
+- **固件版本**：0.2.0（可通过 MSP 命令查询）
 - **硬件版本**：v0.2.0（**本文档的引脚表是唯一标准**）
 
 > ⚠️ **本文档第 2 节的引脚映射对应 v0.2.0 正式版 PCB，已上板实测确认。**
@@ -166,7 +166,7 @@ cd firmware/obj
 make -B all          # 全量重编
 ```
 
-正常的体积输出（固件 0.1.0 / 硬件 v0.2.0）：
+正常的体积输出（固件 0.2.0 / 硬件 v0.2.0）：
 
 ```text
    text    data     bss     dec     hex  filename
@@ -225,9 +225,9 @@ make -B all          # 全量重编
 
 | 命令码 | 名称 | 载荷 → 应答 |
 |---|---|---|
-| `0x01` | MSP_API_VERSION | — → `[major, minor]` = `[0, 1]` |
+| `0x01` | MSP_API_VERSION | — → `[major, minor]` = `[0, 2]` |
 | `0x02` | MSP_FC_VARIANT | — → ASCII `"P1NKD-DS4"` |
-| `0x03` | MSP_FC_VERSION | — → `[0, 1, 0]` |
+| `0x03` | MSP_FC_VERSION | — → `[0, 2, 0]` |
 | `0x04` | MSP_REBOOT | `['R']` → `[status]`，随后设备复位 |
 | `0x10` | MSP_CONFIG_GET | `[id]` → `[id, version, data…]` |
 | `0x11` | MSP_CONFIG_SET | `[id, data…]` → `[id, status]`（只写 RAM，未落盘） |
