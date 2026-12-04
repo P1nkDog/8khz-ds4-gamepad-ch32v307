@@ -389,3 +389,16 @@ This firmware stands on the shoulders of these open projects:
 Released under the **GPL-3.0 License** — see [LICENSE](LICENSE).
 `firmware/Peripheral/`, `firmware/Core/`, `firmware/Startup/` and `firmware/Debug/` are derived from WCH's EVT packages and keep their
 original copyright headers.
+
+---
+
+## License
+
+This project uses separate licenses for software and hardware:
+
+- **Software / Firmware**: Open-sourced under [GPL-3.0](LICENSE). Any modified or distributed derivative works of this firmware must also be open-sourced under the GPL-3.0 license.
+- **Hardware / PCB / 3D Models**: Open-sourced under [CERN-OHL-S v2](hardware/LICENSE).
+
+## Disclaimer
+
+This project is for personal technical learning and research purposes only, and is not affiliated with Sony Interactive Entertainment. Trademarks such as DualShock and PlayStation belong to their respective owners. This project does not contain any officially extracted private keys or copyrighted firmware files.

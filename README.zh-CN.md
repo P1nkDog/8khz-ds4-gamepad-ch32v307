@@ -380,3 +380,16 @@ docs/                 项目文档（`docs/local/` 存放本地历史归档，�
 
 本项目以 **GPL-3.0 许可证**发布，详见 [LICENSE](LICENSE)。
 `firmware/Peripheral/`、`firmware/Core/`、`firmware/Startup/`、`firmware/Debug/` 源自 WCH EVT 包，保留其原始版权声明。
+
+---
+
+## License / 开源协议
+
+本项目采用软硬件分离授权：
+
+- **软件与固件（Software / Firmware）**：采用 [GPL-3.0](LICENSE) 协议开源。任何修改或分发本固件的衍生作品必须同样以 GPL-3.0 协议开源。
+- **硬件与结构（Hardware / PCB / 3D Models）**：采用 [CERN-OHL-S v2](hardware/LICENSE) 协议开源。
+
+## Disclaimer / 免责声明
+
+本项目仅供个人技术学习与研究使用，与 Sony Interactive Entertainment 无任何关联。DualShock、PlayStation 等商标归其各自所有者所有。本项目不包含任何官方提取的私有密钥或受版权保护的固件文件。
