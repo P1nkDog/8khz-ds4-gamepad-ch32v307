@@ -215,9 +215,9 @@ static const SystemGlobalConfig systemGlobalDefault = {
     .reserved               = { 0U, 0U },
 };
 
-//Group 15 出厂默认：JIT 晚装填关闭（兼容模式立即装填），保留字节全 0
+//Group 15 出厂默认：JIT 晚装填开启（极速模式），保留字节全 0
 static const ProfileAdvancedConfig profileAdvancedDefault = {
-    .jit_enable = 0U,
+    .jit_enable = 1U,
     .reserved   = { 0U, 0U, 0U },
 };
 
